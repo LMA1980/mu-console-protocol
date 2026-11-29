@@ -1658,6 +1658,8 @@ fn protocol_v9_obs_log_window_pagination_and_route_hash_encoding() {
         loading_newer: false,
         search_active: false,
         pending_live_count: 3,
+        active_service: None,
+        active_severity: None,
     };
     let deltas = diff(&old_vm, &new_vm);
     let mut patched = old_vm;
@@ -1699,7 +1701,7 @@ fn protocol_v10_worker_config_preferred_repo_round_trip() {
 #[test]
 fn protocol_v11_area_repo_scoping_and_ab_application_selector() {
     use crate::dto::paths;
-    assert_eq!(PROTOCOL_VERSION, 11);
+    const { assert!(PROTOCOL_VERSION >= 11) };
 
     // Area::is_repo_scoped strictly true for Ci, Cd, Repository
     assert!(Area::Ci.is_repo_scoped());
@@ -1750,7 +1752,7 @@ fn protocol_v11_area_repo_scoping_and_ab_application_selector() {
         UiCommand::SelectApplication(None),
     ] {
         let frame = encode(&cmd).expect("encode select application");
-        assert_eq!(peek_version(&frame), Ok(11));
+        assert_eq!(peek_version(&frame), Ok(PROTOCOL_VERSION));
         assert_eq!(decode::<UiCommand>(&frame), Ok(cmd));
     }
 
@@ -1955,4 +1957,80 @@ fn unredacted_read_policies_and_log_formatting_helpers() {
     assert!(unredacted_lines[0].contains("/var/lib/action-runner/work/mu-console"));
     assert!(!unredacted_lines[0].contains("hunter2"));
     assert!(unredacted_lines[0].contains("password=[REDACTED]"));
+}
+
+#[test]
+fn protocol_v12_obs_filter_commands_window_meta_known_services_and_paths() {
+    use crate::dto::paths;
+    assert_eq!(PROTOCOL_VERSION, 12);
+
+    // UiCommand::SetObsFilter round-trips cleanly across postcard frames
+    for cmd in [
+        UiCommand::SetObsFilter {
+            service: Some("mu-registry".into()),
+            severity: Some(LogSeverity::Error),
+        },
+        UiCommand::SetObsFilter {
+            service: None,
+            severity: Some(LogSeverity::Warn),
+        },
+        UiCommand::SetObsFilter {
+            service: None,
+            severity: None,
+        },
+    ] {
+        let bytes = encode(&cmd).expect("encode SetObsFilter");
+        assert_eq!(peek_version(&bytes), Ok(PROTOCOL_VERSION));
+        assert_eq!(decode::<UiCommand>(&bytes), Ok(cmd));
+    }
+
+    // URL path builders preserve filter query parameters and percent-encoding
+    assert_eq!(
+        paths::obs_logs_filtered(None, Some("mu-registry"), None, None, 500),
+        "/api/obs/v1/logs?service=mu-registry&limit=500"
+    );
+    assert_eq!(
+        paths::obs_logs_filtered(
+            Some("bundle error"),
+            Some("mu-registry"),
+            Some(LogSeverity::Warn),
+            Some("1700000000:1:2"),
+            500,
+        ),
+        "/api/obs/v1/logs?q=bundle%20error&service=mu-registry&severity=warn&limit=500&before=1700000000%3A1%3A2"
+    );
+    assert_eq!(
+        paths::obs_traces_filtered(Some("mu-registry"), 100),
+        "/api/obs/v1/traces?service=mu-registry&limit=100"
+    );
+    assert_eq!(
+        paths::obs_traces_filtered(None, 50),
+        "/api/obs/v1/traces?limit=50"
+    );
+
+    // ObsLogWindowMeta::{active_service, active_severity} and ObserveView::known_services diff/apply
+    let old_vm = ViewModel::default();
+    let mut new_vm = ViewModel::default();
+    new_vm.observe.known_services = alloc::vec![
+        "mu-ci-worker".into(),
+        "mu-console".into(),
+        "mu-registry".into(),
+    ];
+    new_vm.observe.log_window = ObsLogWindowMeta {
+        window_start_index: 0,
+        cached_total: 500,
+        total_matched: Some(836),
+        has_older: true,
+        has_newer: false,
+        loading_older: false,
+        loading_newer: false,
+        search_active: true,
+        pending_live_count: 0,
+        active_service: Some("mu-registry".into()),
+        active_severity: Some(LogSeverity::Error),
+    };
+    let deltas = diff(&old_vm, &new_vm);
+    let mut patched = old_vm;
+    apply_all(&mut patched, &deltas);
+    assert_eq!(patched.observe, new_vm.observe);
 }

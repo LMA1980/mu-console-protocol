@@ -22,8 +22,11 @@ use serde::{de::DeserializeOwned, Serialize};
 /// 10 = WorkerConfig::preferred_repo non-URL selection hint;
 /// 11 = Area::is_repo_scoped, multi-application A|B deployment selector
 /// (`UiCommand::SelectApplication`, `ViewModel::{ab_deployments, selected_application}`),
-/// and `*:unredacted.read` policy helpers.
-pub const PROTOCOL_VERSION: u32 = 11;
+/// and `*:unredacted.read` policy helpers;
+/// 12 = Server-side pre-pagination Observability log/trace filtering (`UiCommand::SetObsFilter`,
+/// `ObsLogWindowMeta::{active_service, active_severity}`, `ObserveView::known_services`,
+/// `paths::{obs_logs_filtered, obs_traces_filtered}`).
+pub const PROTOCOL_VERSION: u32 = 12;
 
 /// Codec failure.
 #[derive(Debug, Clone, PartialEq, Eq)]

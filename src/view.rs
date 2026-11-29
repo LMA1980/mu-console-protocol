@@ -1365,6 +1365,10 @@ pub struct ObsLogWindowMeta {
     pub loading_newer: bool,
     pub search_active: bool,
     pub pending_live_count: u32,
+    #[serde(default)]
+    pub active_service: Option<String>,
+    #[serde(default)]
+    pub active_severity: Option<LogSeverity>,
 }
 
 /// Aggregate state for `Area::Observe` (`OBS`).
@@ -1377,6 +1381,8 @@ pub struct ObserveView {
     pub logs: Vec<OtelLogEntry>,
     #[serde(default)]
     pub log_window: ObsLogWindowMeta,
+    #[serde(default)]
+    pub known_services: Vec<String>,
     pub metrics: Vec<HardwareMetricSeries>,
     pub store: DataStoreHealth,
     #[serde(default)]

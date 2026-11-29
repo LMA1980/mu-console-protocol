@@ -1135,6 +1135,11 @@ pub enum UiCommand {
     Subscribe(Route),
     /// Switch active sub-view inside the current or target area.
     SelectSubView(SubView),
+    /// Set server-side pre-pagination application/service and severity filters for `Area::Observability`.
+    SetObsFilter {
+        service: Option<String>,
+        severity: Option<crate::view::LogSeverity>,
+    },
     /// Applied after the repo/submodule selector settles (350 ms after the last step).
     SelectRepo {
         repo: RepoId,
