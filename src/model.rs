@@ -98,6 +98,13 @@ impl Area {
         }
     }
 
+    /// Return `true` when this area is scoped to a selected repository/submodule
+    /// (`CI`, `CD`, and `Registry`), and `false` for application/platform-wide areas.
+    #[must_use]
+    pub const fn is_repo_scoped(self) -> bool {
+        matches!(self, Self::Ci | Self::Cd | Self::Repository)
+    }
+
     /// Canonical `mu-auth` subsystem mapped 1:1 to this area.
     #[must_use]
     pub const fn subsystem(self) -> SubsystemId {
@@ -624,22 +631,24 @@ impl Route {
         use crate::dto::paths::percent_encode_hash_query_value;
         let mut out = format!("#/{}/{}", self.area.slug(), self.subview.slug());
         let mut sep = '?';
-        if let Some(repo) = &self.repo {
-            out.push(sep);
-            out.push_str(&format!(
-                "repo={}/{}",
-                percent_encode_hash_query_value(&repo.owner),
-                percent_encode_hash_query_value(&repo.repo)
-            ));
-            sep = '&';
-        }
-        if let Some(sub) = &self.submodule {
-            out.push(sep);
-            out.push_str(&format!(
-                "submodule={}",
-                percent_encode_hash_query_value(&sub.path)
-            ));
-            sep = '&';
+        if self.area.is_repo_scoped() {
+            if let Some(repo) = &self.repo {
+                out.push(sep);
+                out.push_str(&format!(
+                    "repo={}/{}",
+                    percent_encode_hash_query_value(&repo.owner),
+                    percent_encode_hash_query_value(&repo.repo)
+                ));
+                sep = '&';
+            }
+            if let Some(sub) = &self.submodule {
+                out.push(sep);
+                out.push_str(&format!(
+                    "submodule={}",
+                    percent_encode_hash_query_value(&sub.path)
+                ));
+                sep = '&';
+            }
         }
         if let Some(branch) = &self.branch {
             out.push(sep);
@@ -701,14 +710,14 @@ impl Route {
                 let (k, raw_v) = pair.split_once('=').unwrap_or((pair, ""));
                 let v = percent_decode_lossy(raw_v);
                 match k {
-                    "repo" => {
+                    "repo" if route.area.is_repo_scoped() => {
                         if let Some((owner, repo)) = v.split_once('/') {
                             if !owner.is_empty() && !repo.is_empty() {
                                 route.repo = Some(RepoId::new(owner, repo));
                             }
                         }
                     }
-                    "submodule" if !v.is_empty() => {
+                    "submodule" if route.area.is_repo_scoped() && !v.is_empty() => {
                         route.submodule = Some(SubmoduleId { path: v });
                     }
                     "branch" if !v.is_empty() => route.branch = Some(v),
@@ -1131,6 +1140,8 @@ pub enum UiCommand {
         repo: RepoId,
         submodule: Option<SubmoduleId>,
     },
+    /// Select an active deployed application in `A|B Deploy` (`None` clears explicit selection).
+    SelectApplication(Option<String>),
     Page {
         panel: PanelId,
         cursor: u32,

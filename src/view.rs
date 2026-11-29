@@ -14,7 +14,8 @@ use serde::{Deserialize, Serialize};
 use crate::dto::{
     AuthSessionDto, CdRunDto, IngressRouteDto, IngressUpstreamDto, ModelRunnerConnectionDto,
     ModelRunnerStatusDto, PlatformSnapshotDto, RoleActivationDto, RoleSpecDto,
-    SubsystemHealthSummary, TlsHealthDto, UserProfileDto,
+    SubsystemHealthSummary, SubsystemId, TlsHealthDto, UserProfileDto,
+    POLICY_SYSTEM_UNREDACTED_READ,
 };
 use crate::model::{
     Area, AuthReasonCode, DialogModel, RepoId, RoleLeaseView, SkipReason, SubmoduleId,
@@ -95,14 +96,315 @@ fn mask_private_ipv4(s: &mut String) {
     }
 }
 
+const CREDENTIAL_KV_KEYS: &[&str] = &[
+    "authorization",
+    "x-api-key",
+    "set-cookie",
+    "cookie",
+    "access_token",
+    "refresh_token",
+    "id_token",
+    "invite_token",
+    "session_token",
+    "auth_token",
+    "csrf_token",
+    "bearer_token",
+    "token",
+    "client_secret",
+    "webhook_secret",
+    "secret",
+    "password",
+    "passwd",
+    "pwd",
+    "api_key",
+    "apikey",
+    "private_key",
+];
+
+const PREFIXED_TOKEN_RULES: &[(&str, usize)] = &[
+    ("github_pat_", 4),
+    ("ghp_", 4),
+    ("gho_", 4),
+    ("ghu_", 4),
+    ("ghs_", 4),
+    ("ghr_", 4),
+    ("inv_", 6),
+];
+
+fn is_ident_byte(b: u8) -> bool {
+    b.is_ascii_alphanumeric() || b == b'_'
+}
+
+fn is_token_value_byte(b: u8) -> bool {
+    !b.is_ascii_whitespace() && !matches!(b, b'&' | b';' | b',' | b'"' | b'\'' | b')' | b']' | b'>')
+}
+
+fn is_kv_boundary_before(bytes: &[u8], idx: usize) -> bool {
+    idx == 0
+        || matches!(
+            bytes[idx - 1],
+            b' ' | b'\t'
+                | b'\r'
+                | b'\n'
+                | b'?'
+                | b'&'
+                | b';'
+                | b','
+                | b'('
+                | b'['
+                | b'{'
+                | b'"'
+                | b'\''
+        )
+}
+
+fn starts_with_ignore_ascii_case(haystack: &[u8], prefix: &[u8]) -> bool {
+    haystack.len() >= prefix.len() && haystack[..prefix.len()].eq_ignore_ascii_case(prefix)
+}
+
+fn scrub_pem_private_keys(raw: &str) -> String {
+    let mut out = String::with_capacity(raw.len());
+    let mut rest = raw;
+    while let Some(begin_idx) = rest.find("-----BEGIN ") {
+        out.push_str(&rest[..begin_idx]);
+        let after_begin = &rest[begin_idx..];
+        if let Some(hdr_end_rel) = after_begin.find("PRIVATE KEY-----") {
+            let hdr_end = hdr_end_rel + "PRIVATE KEY-----".len();
+            let tail = &after_begin[hdr_end..];
+            if let Some(end_idx) = tail.find("-----END ") {
+                let after_end = &tail[end_idx..];
+                if let Some(end_hdr_rel) = after_end.find("-----") {
+                    let close_rel = end_hdr_rel + "-----".len();
+                    let remaining = &after_end[close_rel..];
+                    let body_close = remaining
+                        .find("-----")
+                        .map_or(close_rel, |p| close_rel + p + "-----".len());
+                    out.push_str("[REDACTED_PRIVATE_KEY]");
+                    rest = &after_end[body_close..];
+                    continue;
+                }
+            }
+            out.push_str("[REDACTED_PRIVATE_KEY]");
+            rest = &after_begin[hdr_end..];
+        } else {
+            out.push_str("-----BEGIN ");
+            rest = &rest[begin_idx + "-----BEGIN ".len()..];
+        }
+    }
+    out.push_str(rest);
+    out
+}
+
+fn scrub_url_userinfo(raw: &str) -> String {
+    let mut out = String::with_capacity(raw.len());
+    let mut rest = raw;
+    while let Some(scheme_sep) = rest.find("://") {
+        let auth_start = scheme_sep + 3;
+        out.push_str(&rest[..auth_start]);
+        let after_scheme = &rest[auth_start..];
+        let auth_end = after_scheme
+            .find(|c: char| c.is_ascii_whitespace() || matches!(c, '/' | '?' | '#'))
+            .unwrap_or(after_scheme.len());
+        let authority = &after_scheme[..auth_end];
+        if let Some(at_idx) = authority.rfind('@') {
+            let userinfo = &authority[..at_idx];
+            if userinfo.contains(':') {
+                out.push_str("[REDACTED]");
+                out.push_str(&authority[at_idx..]);
+            } else {
+                out.push_str(authority);
+            }
+        } else {
+            out.push_str(authority);
+        }
+        rest = &after_scheme[auth_end..];
+    }
+    out.push_str(rest);
+    out
+}
+
+fn scrub_auth_schemes(raw: &str) -> String {
+    let bytes = raw.as_bytes();
+    let mut out = String::with_capacity(raw.len());
+    let mut i = 0usize;
+    let mut copied_until = 0usize;
+
+    while i < bytes.len() {
+        let boundary = i == 0 || (!is_ident_byte(bytes[i - 1]) && bytes[i - 1] != b'-');
+        if boundary {
+            let matched = if starts_with_ignore_ascii_case(&bytes[i..], b"bearer") {
+                Some(6usize)
+            } else if starts_with_ignore_ascii_case(&bytes[i..], b"basic") {
+                Some(5usize)
+            } else {
+                None
+            };
+            if let Some(kw_len) = matched {
+                let mut pos = i + kw_len;
+                let mut spaces = 0usize;
+                while pos < bytes.len() && matches!(bytes[pos], b' ' | b'\t') {
+                    pos += 1;
+                    spaces += 1;
+                }
+                if spaces > 0 && pos < bytes.len() && is_token_value_byte(bytes[pos]) {
+                    let val_start = pos;
+                    while pos < bytes.len() && is_token_value_byte(bytes[pos]) {
+                        pos += 1;
+                    }
+                    if &bytes[val_start..pos] != b"[REDACTED]" {
+                        out.push_str(&raw[copied_until..val_start]);
+                        out.push_str("[REDACTED]");
+                        copied_until = pos;
+                    }
+                    i = pos;
+                    continue;
+                }
+            }
+        }
+        i += 1;
+    }
+
+    out.push_str(&raw[copied_until..]);
+    out
+}
+
+fn scrub_kv_credentials(raw: &str) -> String {
+    let bytes = raw.as_bytes();
+    let mut out = String::with_capacity(raw.len());
+    let mut i = 0usize;
+    let mut copied_until = 0usize;
+
+    while i < bytes.len() {
+        if !is_kv_boundary_before(bytes, i) {
+            i += 1;
+            continue;
+        }
+        let Some(&key) = CREDENTIAL_KV_KEYS
+            .iter()
+            .find(|k| starts_with_ignore_ascii_case(&bytes[i..], k.as_bytes()))
+        else {
+            i += 1;
+            continue;
+        };
+
+        let mut pos = i + key.len();
+        if i > 0
+            && matches!(bytes[i - 1], b'"' | b'\'')
+            && pos < bytes.len()
+            && bytes[pos] == bytes[i - 1]
+        {
+            pos += 1;
+        }
+        while pos < bytes.len() && matches!(bytes[pos], b' ' | b'\t') {
+            pos += 1;
+        }
+        if pos >= bytes.len() || !matches!(bytes[pos], b'=' | b':') {
+            i += 1;
+            continue;
+        }
+        pos += 1;
+        while pos < bytes.len() && matches!(bytes[pos], b' ' | b'\t') {
+            pos += 1;
+        }
+        if pos >= bytes.len() {
+            break;
+        }
+
+        let quote = if matches!(bytes[pos], b'"' | b'\'') {
+            let q = bytes[pos];
+            pos += 1;
+            Some(q)
+        } else {
+            None
+        };
+
+        // `Authorization: Bearer [REDACTED]` already scrubbed by `scrub_auth_schemes`.
+        if starts_with_ignore_ascii_case(&bytes[pos..], b"bearer ")
+            || starts_with_ignore_ascii_case(&bytes[pos..], b"basic ")
+        {
+            i = pos;
+            continue;
+        }
+
+        let val_start = pos;
+        if let Some(q) = quote {
+            while pos < bytes.len() && bytes[pos] != q && !matches!(bytes[pos], b'\r' | b'\n') {
+                pos += 1;
+            }
+        } else {
+            while pos < bytes.len() && is_token_value_byte(bytes[pos]) {
+                pos += 1;
+            }
+        }
+
+        if pos > val_start && &bytes[val_start..pos] != b"[REDACTED]" {
+            out.push_str(&raw[copied_until..val_start]);
+            out.push_str("[REDACTED]");
+            copied_until = pos;
+        }
+        i = pos;
+    }
+
+    out.push_str(&raw[copied_until..]);
+    out
+}
+
+fn scrub_prefixed_tokens(raw: &str) -> String {
+    let bytes = raw.as_bytes();
+    let mut out = String::with_capacity(raw.len());
+    let mut i = 0usize;
+    let mut copied_until = 0usize;
+
+    while i < bytes.len() {
+        let boundary = i == 0 || !is_ident_byte(bytes[i - 1]);
+        if boundary {
+            if let Some(&(prefix, min_tail)) = PREFIXED_TOKEN_RULES
+                .iter()
+                .find(|(p, _)| bytes[i..].starts_with(p.as_bytes()))
+            {
+                let mut pos = i + prefix.len();
+                while pos < bytes.len() && (is_ident_byte(bytes[pos]) || bytes[pos] == b'-') {
+                    pos += 1;
+                }
+                if pos - (i + prefix.len()) >= min_tail {
+                    out.push_str(&raw[copied_until..i]);
+                    out.push_str("[REDACTED]");
+                    copied_until = pos;
+                    i = pos;
+                    continue;
+                }
+            }
+        }
+        i += 1;
+    }
+
+    out.push_str(&raw[copied_until..]);
+    out
+}
+
+/// Unconditionally scrub credentials, bearer/invite/PAT tokens, URL passwords,
+/// and PEM private-key blocks from diagnostic log text.
+///
+/// This runs even when a session holds `*:unredacted.read`, which only unmasks
+/// non-secret infrastructure paths, hostnames, private IPs, and query URIs.
+#[must_use]
+pub fn scrub_log_credentials(raw: &str) -> String {
+    let step1 = scrub_pem_private_keys(raw);
+    let step2 = scrub_url_userinfo(&step1);
+    let step3 = scrub_auth_schemes(&step2);
+    let step4 = scrub_kv_credentials(&step3);
+    scrub_prefixed_tokens(&step4)
+}
+
 /// Sanitize a log message for public display:
+/// - Unconditionally scrubs credentials, tokens, and private keys;
 /// - Partially masks private LAN and documentation IPv4 addresses (`<net>.<subnet>.<host>` -> `<net>.###.<host>`);
 /// - Redacts internal domain suffixes (`.internal.local`, `.local`, `.internal`, `.lan`);
 /// - Applies optional host mappings from `MU_REDACT_HOSTNAMES` (when running on native platforms);
 /// - Truncates deep filesystem paths (`/a/b/c/seg1/seg2` -> `.../seg1/seg2`).
 #[must_use]
 pub fn sanitize_public_log(raw: &str) -> String {
-    let mut s = String::from(raw);
+    let mut s = scrub_log_credentials(raw);
 
     #[cfg(not(target_arch = "wasm32"))]
     if let Ok(mappings) = std::env::var("MU_REDACT_HOSTNAMES") {
@@ -157,14 +459,46 @@ pub fn sanitize_public_log(raw: &str) -> String {
     out
 }
 
+/// Format a log line for UI rendering: preserves raw non-secret paths, hostnames,
+/// and private IPs when `unredacted` is `true`, otherwise delegates to
+/// [`sanitize_public_log`]. Credential/token scrubbing is applied unconditionally.
+#[must_use]
+pub fn format_public_or_unredacted_log(raw: &str, unredacted: bool) -> String {
+    if unredacted {
+        scrub_log_credentials(raw)
+    } else {
+        sanitize_public_log(raw)
+    }
+}
+
+/// Policy-gated log formatter evaluated against [`AuthSessionDto`].
+///
+/// Unmasks non-secret infrastructure paths, hosts, and private IPs only when
+/// `session.has_unredacted_read(subsystem_policy)` is `true`, while preserving
+/// credential/token scrubbing unconditionally.
+#[must_use]
+pub fn format_log_for_session(
+    raw: &str,
+    session: &AuthSessionDto,
+    subsystem_policy: &str,
+) -> String {
+    format_public_or_unredacted_log(raw, session.has_unredacted_read(subsystem_policy))
+}
+
+/// Policy-gated log formatter evaluated against [`AuthState`].
+#[must_use]
+pub fn format_log_for_auth(raw: &str, auth: &AuthState, subsystem_policy: &str) -> String {
+    format_public_or_unredacted_log(raw, auth.has_unredacted_read(subsystem_policy))
+}
+
 /// Default maximum number of sanitized build log lines retained per CI job.
 pub const DEFAULT_MAX_JOB_LOG_LINES: usize = 2_000;
 
 /// Strip ANSI CSI escape codes (`\x1b[...m`) from a raw build log, apply
-/// [`sanitize_public_log`] to every non-empty line, and return the last
-/// `max_lines` lines.
+/// [`format_public_or_unredacted_log`] to every non-empty line, and return the
+/// last `max_lines` lines.
 #[must_use]
-pub fn sanitize_ansi_log_lines(raw: &str, max_lines: usize) -> Vec<String> {
+pub fn format_ansi_log_lines(raw: &str, max_lines: usize, unredacted: bool) -> Vec<String> {
     let mut lines = Vec::new();
     for raw_line in raw.lines() {
         let mut stripped = String::with_capacity(raw_line.len());
@@ -186,7 +520,7 @@ pub fn sanitize_ansi_log_lines(raw: &str, max_lines: usize) -> Vec<String> {
         }
         let trimmed = stripped.trim();
         if !trimmed.is_empty() {
-            lines.push(sanitize_public_log(trimmed));
+            lines.push(format_public_or_unredacted_log(trimmed, unredacted));
         }
     }
     if lines.len() > max_lines {
@@ -194,6 +528,40 @@ pub fn sanitize_ansi_log_lines(raw: &str, max_lines: usize) -> Vec<String> {
         lines.drain(0..drop_n);
     }
     lines
+}
+
+/// Strip ANSI CSI escape codes (`\x1b[...m`) from a raw build log, apply
+/// [`sanitize_public_log`] to every non-empty line, and return the last
+/// `max_lines` lines.
+#[must_use]
+pub fn sanitize_ansi_log_lines(raw: &str, max_lines: usize) -> Vec<String> {
+    format_ansi_log_lines(raw, max_lines, false)
+}
+
+/// Policy-gated multi-line ANSI log formatter evaluated against [`AuthSessionDto`].
+#[must_use]
+pub fn format_ansi_log_lines_for_session(
+    raw: &str,
+    max_lines: usize,
+    session: &AuthSessionDto,
+    subsystem_policy: &str,
+) -> Vec<String> {
+    format_ansi_log_lines(
+        raw,
+        max_lines,
+        session.has_unredacted_read(subsystem_policy),
+    )
+}
+
+/// Policy-gated multi-line ANSI log formatter evaluated against [`AuthState`].
+#[must_use]
+pub fn format_ansi_log_lines_for_auth(
+    raw: &str,
+    max_lines: usize,
+    auth: &AuthState,
+    subsystem_policy: &str,
+) -> Vec<String> {
+    format_ansi_log_lines(raw, max_lines, auth.has_unredacted_read(subsystem_policy))
 }
 
 /// Overall CI state of a repository.
@@ -1395,6 +1763,24 @@ impl AuthState {
             && self.active_policies.iter().any(|p| p == policy)
     }
 
+    /// Return `true` when the active session holds `system:unredacted.read` or `subsystem_policy`.
+    #[must_use]
+    pub fn has_unredacted_read(&self, subsystem_policy: &str) -> bool {
+        self.is_operator()
+            && (self.has_policy(POLICY_SYSTEM_UNREDACTED_READ)
+                || (subsystem_policy.ends_with(":unredacted.read")
+                    && self.has_policy(subsystem_policy)))
+    }
+
+    /// Return `true` when the active session holds unredacted diagnostic read for `subsystem`.
+    #[must_use]
+    pub fn has_unredacted_read_for(&self, subsystem: SubsystemId) -> bool {
+        match subsystem.unredacted_read_policy() {
+            Some(policy) => self.has_unredacted_read(policy),
+            None => self.is_operator() && self.has_policy(POLICY_SYSTEM_UNREDACTED_READ),
+        }
+    }
+
     /// Universal minimal-access check matching `mu-auth::PolicySet::has_subsystem_access`:
     /// an [`Area`] is enabled if and only if at least one policy under its subsystem prefix is active.
     #[must_use]
@@ -1539,6 +1925,12 @@ pub struct ViewModel {
     pub topology: Option<RepoTopology>,
     /// Active (or most recent) deployment gate of the selected parent repo.
     pub gate: Option<DeploymentGate>,
+    /// All active/recent A|B deployments across applications (`Area::AbDeploy`).
+    #[serde(default)]
+    pub ab_deployments: Vec<DeploymentGate>,
+    /// Currently selected application identifier in `Area::AbDeploy` (`service` / `deployment_id`).
+    #[serde(default)]
+    pub selected_application: Option<String>,
     /// History strip, newest first.
     pub history: Vec<DeploymentSummary>,
     /// Active TTL-bounded deployment leases.
@@ -1594,6 +1986,8 @@ impl Default for ViewModel {
             selection: None,
             topology: None,
             gate: None,
+            ab_deployments: Vec::new(),
+            selected_application: None,
             history: Vec::new(),
             leases: Vec::new(),
             nodes: Vec::new(),
@@ -1632,6 +2026,8 @@ pub enum Delta {
     TrainRemoved(u64),
     /// Replace the whole gate (deployment or test list changed).
     Gate(Option<DeploymentGate>),
+    AbDeployments(Vec<DeploymentGate>),
+    SelectedApplication(Option<String>),
     GateTestUpsert(GateTest),
     GateStatus {
         outcome: GateOutcome,
@@ -1681,6 +2077,8 @@ pub fn apply(vm: &mut ViewModel, delta: &Delta) {
         Delta::Selection(s) => vm.selection = s.clone(),
         Delta::Topology(t) => vm.topology = t.clone(),
         Delta::Gate(g) => vm.gate = g.clone(),
+        Delta::AbDeployments(deps) => vm.ab_deployments = deps.clone(),
+        Delta::SelectedApplication(app) => vm.selected_application = app.clone(),
         Delta::History(h) => vm.history = h.clone(),
         Delta::Leases(l) => vm.leases = l.clone(),
         Delta::NodeUpsert(n) => upsert_sorted(&mut vm.nodes, n.clone(), |x| x.id.as_str()),
@@ -1825,6 +2223,12 @@ pub fn diff(old: &ViewModel, new: &ViewModel) -> Vec<Delta> {
     }
     diff_topology(old.topology.as_ref(), new.topology.as_ref(), &mut out);
     diff_gate(old.gate.as_ref(), new.gate.as_ref(), &mut out);
+    if old.ab_deployments != new.ab_deployments {
+        out.push(Delta::AbDeployments(new.ab_deployments.clone()));
+    }
+    if old.selected_application != new.selected_application {
+        out.push(Delta::SelectedApplication(new.selected_application.clone()));
+    }
     if old.history != new.history {
         out.push(Delta::History(new.history.clone()));
     }

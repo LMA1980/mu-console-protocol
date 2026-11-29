@@ -43,6 +43,9 @@ pub use dto::{
     RoleSpec, RoleSpecDto, StepUpRequirement, SubsystemHealthEntry, SubsystemHealthSummary,
     SubsystemId, SubsystemSecurityManifestDto, SubsystemStatus, SubsystemStatusChangedDto,
     SubsystemStatusEntryDto, UserPreferencesDto, UserProfileDto, WireGuardPeerSummaryDto,
+    POLICY_AB_UNREDACTED_READ, POLICY_CD_UNREDACTED_READ, POLICY_CI_UNREDACTED_READ,
+    POLICY_MR_UNREDACTED_READ, POLICY_OBS_UNREDACTED_READ, POLICY_REG_UNREDACTED_READ,
+    POLICY_SYSTEM_UNREDACTED_READ,
 };
 pub use model::*;
 pub use view::*;

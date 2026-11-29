@@ -260,6 +260,8 @@ fn gen_view(r: &mut Rng) -> ViewModel {
         }),
         topology: r.coin().then(|| gen_topology(r)),
         gate: r.coin().then(|| gen_gate(r)),
+        ab_deployments: (0..r.len(3)).map(|_| gen_gate(r)).collect(),
+        selected_application: r.coin().then(|| r.name("svc-", 3)),
         history: (0..r.len(3)).map(|_| gen_gate(r).summary()).collect(),
         nodes: sort_dedup(nodes, |n: &FabricNode| n.id.clone()),
         stale_since_epoch_ms: r.coin().then(|| r.next() % 100),
@@ -1589,20 +1591,32 @@ fn protocol_v9_obs_log_window_pagination_and_route_hash_encoding() {
     use crate::dto::paths;
     const { assert!(PROTOCOL_VERSION >= 9) };
 
-    // Percent-encoding round-trip for filter, branch, submodule, trace_id
-    let mut route = Route::for_subview(SubView::Observability(ObservabilitySubView::Logs));
-    route.filter = Some("muregist error & rate>10 #1?a=b".into());
-    route.branch = Some("feat/obs logs".into());
-    route.submodule = Some(SubmoduleId {
+    // Percent-encoding round-trip for filter, branch, trace_id on Observability (not repo-scoped)
+    let mut obs_route = Route::for_subview(SubView::Observability(ObservabilitySubView::Logs));
+    obs_route.filter = Some("muregist error & rate>10 #1?a=b".into());
+    obs_route.branch = Some("feat/obs logs".into());
+    obs_route.trace_id = Some("tr:99".into());
+    let encoded_obs = obs_route.to_hash();
+    assert_eq!(
+        encoded_obs,
+        "#/observability/logs?branch=feat/obs%20logs&trace=tr%3A99&filter=muregist%20error%20%26%20rate%3E10%20%231%3Fa%3Db"
+    );
+    assert_eq!(Route::try_from_hash(&encoded_obs), Some(obs_route));
+
+    // Percent-encoding round-trip including repo & submodule on repo-scoped Area::Ci
+    let mut ci_route = Route::for_subview(SubView::Ci(CiSubView::QueueLogs));
+    ci_route.repo = Some(RepoId::new("LMA1980", "mu-console"));
+    ci_route.submodule = Some(SubmoduleId {
         path: "code/data".into(),
     });
-    route.trace_id = Some("tr:99".into());
-    let encoded_hash = route.to_hash();
+    ci_route.branch = Some("feat/obs logs".into());
+    ci_route.filter = Some("muregist error & rate>10 #1?a=b".into());
+    let encoded_ci = ci_route.to_hash();
     assert_eq!(
-        encoded_hash,
-        "#/observability/logs?submodule=code/data&branch=feat/obs%20logs&trace=tr%3A99&filter=muregist%20error%20%26%20rate%3E10%20%231%3Fa%3Db"
+        encoded_ci,
+        "#/ci/logs?repo=LMA1980/mu-console&submodule=code/data&branch=feat/obs%20logs&filter=muregist%20error%20%26%20rate%3E10%20%231%3Fa%3Db"
     );
-    assert_eq!(Route::try_from_hash(&encoded_hash), Some(route));
+    assert_eq!(Route::try_from_hash(&encoded_ci), Some(ci_route));
 
     // Paginated log endpoint builders
     assert_eq!(
@@ -1653,13 +1667,13 @@ fn protocol_v9_obs_log_window_pagination_and_route_hash_encoding() {
 
 #[test]
 fn protocol_v10_worker_config_preferred_repo_round_trip() {
-    assert_eq!(PROTOCOL_VERSION, 10);
+    const { assert!(PROTOCOL_VERSION >= 10) };
 
     let cfg = WorkerConfig::from_query("?api=/edge", "https://console.example.org")
         .with_preferred_repo(Some("LMA1980/mu-console@code/data"));
     let cmd = UiCommand::Configure(cfg.clone());
     let frame = encode(&cmd).expect("encode configure with preferred_repo");
-    assert_eq!(peek_version(&frame), Ok(10));
+    assert_eq!(peek_version(&frame), Ok(PROTOCOL_VERSION));
     assert_eq!(decode::<UiCommand>(&frame), Ok(cmd));
     assert_eq!(
         cfg.preferred_repo,
@@ -1680,4 +1694,265 @@ fn protocol_v10_worker_config_preferred_repo_round_trip() {
         decode::<UiCommand>(&frame_none),
         Ok(UiCommand::Configure(without_pref))
     );
+}
+
+#[test]
+fn protocol_v11_area_repo_scoping_and_ab_application_selector() {
+    use crate::dto::paths;
+    assert_eq!(PROTOCOL_VERSION, 11);
+
+    // Area::is_repo_scoped strictly true for Ci, Cd, Repository
+    assert!(Area::Ci.is_repo_scoped());
+    assert!(Area::Cd.is_repo_scoped());
+    assert!(Area::Repository.is_repo_scoped());
+    assert!(!Area::Dashboard.is_repo_scoped());
+    assert!(!Area::AbDeploy.is_repo_scoped());
+    assert!(!Area::Observability.is_repo_scoped());
+    assert!(!Area::ModelRunner.is_repo_scoped());
+    assert!(!Area::Platform.is_repo_scoped());
+
+    // Route::to_hash and Route::try_from_hash omit/clear repo and submodule on non-repo-scoped areas
+    for area in Area::ALL {
+        let mut route = Route::for_area(area);
+        route.repo = Some(RepoId::new("LMA1980", "mu-console"));
+        route.submodule = Some(SubmoduleId {
+            path: "code/ui".into(),
+        });
+        route.filter = Some("active".into());
+        let hash = route.to_hash();
+        if area.is_repo_scoped() {
+            assert!(hash.contains("repo=LMA1980/mu-console"), "{area:?}: {hash}");
+            assert!(hash.contains("submodule=code/ui"), "{area:?}: {hash}");
+            let parsed = Route::try_from_hash(&hash).expect("repo-scoped route parses");
+            assert_eq!(parsed.repo, route.repo);
+            assert_eq!(parsed.submodule, route.submodule);
+            assert_eq!(parsed.filter, route.filter);
+        } else {
+            assert!(!hash.contains("repo="), "{area:?}: {hash}");
+            assert!(!hash.contains("submodule="), "{area:?}: {hash}");
+            let dirty = format!(
+                "#/{}/{}?repo=LMA1980/mu-console&submodule=code/ui&filter=active",
+                area.slug(),
+                route.subview.slug()
+            );
+            let parsed = Route::try_from_hash(&dirty).expect("app-scoped route parses");
+            assert_eq!(parsed.repo, None);
+            assert_eq!(parsed.submodule, None);
+            assert_eq!(parsed.filter.as_deref(), Some("active"));
+        }
+    }
+
+    assert_eq!(paths::deployments_all(50), "/api/cd/deployments?limit=50");
+
+    // UiCommand::SelectApplication postcard round-trip
+    for cmd in [
+        UiCommand::SelectApplication(Some("mu-registry".into())),
+        UiCommand::SelectApplication(None),
+    ] {
+        let frame = encode(&cmd).expect("encode select application");
+        assert_eq!(peek_version(&frame), Ok(11));
+        assert_eq!(decode::<UiCommand>(&frame), Ok(cmd));
+    }
+
+    // ViewModel::{ab_deployments, selected_application} diff/apply and postcard round-trip
+    let gate = DeploymentGate {
+        deployment_id: "dep-ab-1".into(),
+        repo: RepoId::new("LMA1980", "mu-registry"),
+        service: "mu-registry".into(),
+        artifact_digest: "sha256:abc".into(),
+        target_node: "node-a".into(),
+        staged_slot: Slot::B,
+        restore_slot: Slot::A,
+        lease_expires_epoch_ms: 1_700_000_000_000,
+        outcome: GateOutcome::Pending,
+        rollback_reason: None,
+        tainted: false,
+        tests: alloc::vec![],
+    };
+    let old_vm = ViewModel::default();
+    let new_vm = ViewModel {
+        ab_deployments: alloc::vec![gate.clone()],
+        selected_application: Some("mu-registry".into()),
+        ..ViewModel::default()
+    };
+    let deltas = diff(&old_vm, &new_vm);
+    assert!(deltas.contains(&Delta::AbDeployments(alloc::vec![gate.clone()])));
+    assert!(deltas.contains(&Delta::SelectedApplication(Some("mu-registry".into()))));
+
+    let mut patched = old_vm;
+    apply_all(&mut patched, &deltas);
+    assert_eq!(patched, new_vm);
+
+    let vm_frame = encode(&DataEvent::Snapshot(new_vm.clone())).expect("encode snapshot");
+    assert_eq!(
+        decode::<DataEvent>(&vm_frame),
+        Ok(DataEvent::Snapshot(new_vm))
+    );
+}
+
+#[test]
+fn unredacted_read_policies_and_log_formatting_helpers() {
+    use crate::dto::{AuthSessionDto, SubsystemId};
+
+    assert_eq!(POLICY_SYSTEM_UNREDACTED_READ, "system:unredacted.read");
+    assert_eq!(POLICY_CI_UNREDACTED_READ, "ci:unredacted.read");
+    assert_eq!(POLICY_CD_UNREDACTED_READ, "cd:unredacted.read");
+    assert_eq!(POLICY_AB_UNREDACTED_READ, "ab:unredacted.read");
+    assert_eq!(POLICY_REG_UNREDACTED_READ, "reg:unredacted.read");
+    assert_eq!(POLICY_OBS_UNREDACTED_READ, "obs:unredacted.read");
+    assert_eq!(POLICY_MR_UNREDACTED_READ, "mr:unredacted.read");
+
+    assert_eq!(
+        SubsystemId::System.unredacted_read_policy(),
+        Some(POLICY_SYSTEM_UNREDACTED_READ)
+    );
+    assert_eq!(
+        SubsystemId::Ci.unredacted_read_policy(),
+        Some(POLICY_CI_UNREDACTED_READ)
+    );
+    assert_eq!(
+        SubsystemId::Cd.unredacted_read_policy(),
+        Some(POLICY_CD_UNREDACTED_READ)
+    );
+    assert_eq!(
+        SubsystemId::AbDeploy.unredacted_read_policy(),
+        Some(POLICY_AB_UNREDACTED_READ)
+    );
+    assert_eq!(
+        SubsystemId::Repository.unredacted_read_policy(),
+        Some(POLICY_REG_UNREDACTED_READ)
+    );
+    assert_eq!(
+        SubsystemId::Observability.unredacted_read_policy(),
+        Some(POLICY_OBS_UNREDACTED_READ)
+    );
+    assert_eq!(
+        SubsystemId::ModelRunner.unredacted_read_policy(),
+        Some(POLICY_MR_UNREDACTED_READ)
+    );
+    assert_eq!(SubsystemId::Platform.unredacted_read_policy(), None);
+
+    // Fail-closed: unauthenticated, anonymous_lockdown, or 0-passkey sessions never unlock unredacted read
+    let unauth_with_stale_policy = AuthSessionDto {
+        authenticated: false,
+        active_policies: alloc::vec![POLICY_SYSTEM_UNREDACTED_READ.into()],
+        ..AuthSessionDto::default()
+    };
+    assert!(!unauth_with_stale_policy.has_unredacted_read(POLICY_CI_UNREDACTED_READ));
+    assert!(!unauth_with_stale_policy.has_system_unredacted_read());
+
+    let locked_down = AuthSessionDto {
+        authenticated: true,
+        invite_bound: true,
+        passkey_count: 1,
+        anonymous_lockdown: true,
+        active_policies: alloc::vec![POLICY_SYSTEM_UNREDACTED_READ.into()],
+        ..AuthSessionDto::default()
+    };
+    assert!(!locked_down.has_unredacted_read(POLICY_OBS_UNREDACTED_READ));
+
+    let enroll_gate = AuthSessionDto {
+        authenticated: true,
+        invite_bound: true,
+        passkey_count: 0,
+        passkey_enrollment_required: true,
+        active_policies: alloc::vec![POLICY_CI_UNREDACTED_READ.into()],
+        ..AuthSessionDto::default()
+    };
+    assert!(!enroll_gate.has_ci_unredacted_read());
+    assert!(!AuthState::from_session(&enroll_gate).has_unredacted_read(POLICY_CI_UNREDACTED_READ));
+
+    // Scoped subsystem unredacted read
+    let ci_session = AuthSessionDto {
+        authenticated: true,
+        invite_bound: true,
+        passkey_count: 1,
+        active_policies: alloc::vec![POLICY_CI_UNREDACTED_READ.into(), "ci:jobs.read".into()],
+        ..AuthSessionDto::default()
+    };
+    assert!(ci_session.has_ci_unredacted_read());
+    assert!(ci_session.has_unredacted_read_for(SubsystemId::Ci));
+    assert!(!ci_session.has_obs_unredacted_read());
+    assert!(!ci_session.has_cd_unredacted_read());
+    assert!(!ci_session.has_ab_unredacted_read());
+    assert!(!ci_session.has_reg_unredacted_read());
+    assert!(!ci_session.has_mr_unredacted_read());
+    assert!(!ci_session.has_unredacted_read("ci:jobs.read"));
+
+    let ci_auth = AuthState::from_session(&ci_session);
+    assert!(ci_auth.has_unredacted_read(POLICY_CI_UNREDACTED_READ));
+    assert!(!ci_auth.has_unredacted_read(POLICY_OBS_UNREDACTED_READ));
+
+    // Super-operator with system:unredacted.read grants all subsystem unredacted reads
+    let sys_session = AuthSessionDto {
+        authenticated: true,
+        invite_bound: true,
+        passkey_count: 2,
+        active_policies: alloc::vec![POLICY_SYSTEM_UNREDACTED_READ.into()],
+        ..AuthSessionDto::default()
+    };
+    assert!(sys_session.has_system_unredacted_read());
+    assert!(sys_session.has_ci_unredacted_read());
+    assert!(sys_session.has_cd_unredacted_read());
+    assert!(sys_session.has_ab_unredacted_read());
+    assert!(sys_session.has_reg_unredacted_read());
+    assert!(sys_session.has_obs_unredacted_read());
+    assert!(sys_session.has_mr_unredacted_read());
+    for sub in SubsystemId::ALL {
+        assert!(sys_session.has_unredacted_read_for(sub));
+    }
+
+    // Public vs authorized log formatting with unconditional credential scrubbing
+    let raw = "GET https://op:s3cr3t@192.0.2.42/api/jobs?token=tok_live_999 on worker-01.internal.local /var/lib/action-runner/work/mu-console Authorization: Bearer jwt_secret_value ghp_AbCdEf123456 inv_019a_secret";
+
+    let redacted = format_log_for_session(raw, &enroll_gate, POLICY_CI_UNREDACTED_READ);
+    assert!(redacted.contains("192.0.###.42"), "{redacted}");
+    assert!(!redacted.contains("192.0.2.42"), "{redacted}");
+    assert!(!redacted.contains(".internal.local"), "{redacted}");
+    assert!(redacted.contains(".../work/mu-console"), "{redacted}");
+    assert!(!redacted.contains("s3cr3t"), "{redacted}");
+    assert!(!redacted.contains("tok_live_999"), "{redacted}");
+    assert!(!redacted.contains("jwt_secret_value"), "{redacted}");
+    assert!(!redacted.contains("ghp_AbCdEf123456"), "{redacted}");
+    assert!(!redacted.contains("inv_019a_secret"), "{redacted}");
+
+    let unredacted_ci = format_log_for_session(raw, &ci_session, POLICY_CI_UNREDACTED_READ);
+    assert!(unredacted_ci.contains("192.0.2.42"), "{unredacted_ci}");
+    assert!(
+        unredacted_ci.contains("worker-01.internal.local"),
+        "{unredacted_ci}"
+    );
+    assert!(
+        unredacted_ci.contains("/var/lib/action-runner/work/mu-console"),
+        "{unredacted_ci}"
+    );
+    assert!(!unredacted_ci.contains("s3cr3t"), "{unredacted_ci}");
+    assert!(!unredacted_ci.contains("tok_live_999"), "{unredacted_ci}");
+    assert!(
+        !unredacted_ci.contains("jwt_secret_value"),
+        "{unredacted_ci}"
+    );
+    assert!(
+        !unredacted_ci.contains("ghp_AbCdEf123456"),
+        "{unredacted_ci}"
+    );
+    assert!(
+        !unredacted_ci.contains("inv_019a_secret"),
+        "{unredacted_ci}"
+    );
+
+    // Cross-subsystem mismatch still redacts
+    let cross_sub = format_log_for_auth(raw, &ci_auth, POLICY_OBS_UNREDACTED_READ);
+    assert!(cross_sub.contains("192.0.###.42"), "{cross_sub}");
+    assert!(cross_sub.contains(".../work/mu-console"), "{cross_sub}");
+
+    // ANSI multi-line helper preserves raw paths when authorized and strips ANSI + credentials
+    let ansi = "\x1b[32mINFO\x1b[0m /var/lib/action-runner/work/mu-console password=hunter2\n";
+    let unredacted_lines =
+        format_ansi_log_lines_for_session(ansi, 10, &sys_session, POLICY_OBS_UNREDACTED_READ);
+    assert_eq!(unredacted_lines.len(), 1);
+    assert!(!unredacted_lines[0].contains('\x1b'));
+    assert!(unredacted_lines[0].contains("/var/lib/action-runner/work/mu-console"));
+    assert!(!unredacted_lines[0].contains("hunter2"));
+    assert!(unredacted_lines[0].contains("password=[REDACTED]"));
 }
