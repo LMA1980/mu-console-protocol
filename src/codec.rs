@@ -25,8 +25,10 @@ use serde::{de::DeserializeOwned, Serialize};
 /// and `*:unredacted.read` policy helpers;
 /// 12 = Server-side pre-pagination Observability log/trace filtering (`UiCommand::SetObsFilter`,
 /// `ObsLogWindowMeta::{active_service, active_severity}`, `ObserveView::known_services`,
-/// `paths::{obs_logs_filtered, obs_traces_filtered}`).
-pub const PROTOCOL_VERSION: u32 = 12;
+/// `paths::{obs_logs_filtered, obs_traces_filtered}`);
+/// 13 = 2.5D Trainway per-step `Train::stage_nodes`, `PrState::Draft`,
+/// `Branch::{pr_number, live, push_count, updated_at_ms}`, and `RepoTopology::push_history`.
+pub const PROTOCOL_VERSION: u32 = 13;
 
 /// Codec failure.
 #[derive(Debug, Clone, PartialEq, Eq)]
