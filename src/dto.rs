@@ -123,7 +123,11 @@ where
 #[serde(untagged)]
 enum RawStageSignal {
     State(StageState),
-    Signal { state: StageState },
+    Signal {
+        state: StageState,
+        #[serde(default)]
+        node_id: Option<String>,
+    },
 }
 
 fn de_stage_states<'de, D>(d: D) -> Result<Vec<StageState>, D::Error>
@@ -134,7 +138,7 @@ where
     Ok(raw
         .into_iter()
         .map(|s| match s {
-            RawStageSignal::State(st) | RawStageSignal::Signal { state: st } => st,
+            RawStageSignal::State(st) | RawStageSignal::Signal { state: st, .. } => st,
         })
         .collect())
 }
@@ -261,27 +265,111 @@ pub struct BranchDto {
     pub fork_stage: String,
     #[serde(default, deserialize_with = "null_default")]
     pub pr_state: PrState,
+    #[serde(default)]
+    pub pr_number: Option<u32>,
+    #[serde(default, deserialize_with = "null_default")]
+    pub head_sha: String,
     #[serde(default, deserialize_with = "de_opt_job_id")]
     pub last_job: Option<u64>,
+    #[serde(default = "default_true")]
+    pub live: bool,
+    #[serde(default)]
+    pub push_count: u32,
+    #[serde(default)]
+    pub updated_at_ms: u64,
+}
+
+#[derive(Deserialize)]
+struct RawTrainDto {
+    #[serde(deserialize_with = "de_job_id")]
+    job_id: u64,
+    #[serde(rename = "ref")]
+    ref_name: String,
+    #[serde(default, deserialize_with = "null_default")]
+    commit_sha: String,
+    #[serde(default, deserialize_with = "null_default")]
+    stage: String,
+    #[serde(default, deserialize_with = "null_default")]
+    stage_states: Vec<RawStageSignal>,
+    #[serde(default, deserialize_with = "null_default")]
+    stage_nodes: Vec<Option<String>>,
+    #[serde(default)]
+    node_id: Option<String>,
+    #[serde(default)]
+    queued_at_ms: u64,
+    #[serde(default)]
+    pr_number: Option<u32>,
 }
 
 /// `trains[]` entry of [`TopologyDto`].
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(from = "RawTrainDto")]
 pub struct TrainDto {
+    pub job_id: u64,
+    #[serde(rename = "ref")]
+    pub ref_name: String,
+    pub commit_sha: String,
+    /// Station id of the current stage.
+    pub stage: String,
+    /// One state per station, in `stations[]` order.
+    pub stage_states: Vec<StageState>,
+    /// Per-stage worker node ids extracted from `stage_states` objects.
+    pub stage_nodes: Vec<Option<String>>,
+    pub node_id: Option<String>,
+    pub queued_at_ms: u64,
+    pub pr_number: Option<u32>,
+}
+
+impl From<RawTrainDto> for TrainDto {
+    fn from(raw: RawTrainDto) -> Self {
+        let mut stage_states = Vec::with_capacity(raw.stage_states.len());
+        let mut nodes_from_signals = Vec::with_capacity(raw.stage_states.len());
+        for sig in raw.stage_states {
+            match sig {
+                RawStageSignal::State(st) => {
+                    stage_states.push(st);
+                    nodes_from_signals.push(None);
+                }
+                RawStageSignal::Signal { state, node_id } => {
+                    stage_states.push(state);
+                    nodes_from_signals.push(node_id);
+                }
+            }
+        }
+        let stage_nodes = if raw.stage_nodes.is_empty() {
+            nodes_from_signals
+        } else {
+            raw.stage_nodes
+        };
+        Self {
+            job_id: raw.job_id,
+            ref_name: raw.ref_name,
+            commit_sha: raw.commit_sha,
+            stage: raw.stage,
+            stage_states,
+            stage_nodes,
+            node_id: raw.node_id,
+            queued_at_ms: raw.queued_at_ms,
+            pr_number: raw.pr_number,
+        }
+    }
+}
+
+/// `push_history[]` entry of [`TopologyDto`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PushRunDto {
     #[serde(deserialize_with = "de_job_id")]
     pub job_id: u64,
     #[serde(rename = "ref")]
     pub ref_name: String,
     #[serde(default, deserialize_with = "null_default")]
     pub commit_sha: String,
-    /// Station id of the current stage.
     #[serde(default, deserialize_with = "null_default")]
-    pub stage: String,
-    /// One state per station, in `stations[]` order.
-    #[serde(default, deserialize_with = "de_stage_states")]
-    pub stage_states: Vec<StageState>,
+    pub status: StageState,
     #[serde(default)]
-    pub node_id: Option<String>,
+    pub pr_number: Option<u32>,
+    #[serde(default)]
+    pub queued_at_ms: u64,
 }
 
 /// `GET /api/repos/{owner}/{repo}/topology`.
@@ -298,6 +386,8 @@ pub struct TopologyDto {
     pub branches: Vec<BranchDto>,
     #[serde(default, deserialize_with = "null_default")]
     pub trains: Vec<TrainDto>,
+    #[serde(default, deserialize_with = "null_default")]
+    pub push_history: Vec<PushRunDto>,
     #[serde(default)]
     pub fabric_rev: u64,
 }
@@ -323,6 +413,8 @@ pub struct BranchDeletedDto {
     pub repo: String,
     #[serde(rename = "ref")]
     pub ref_name: String,
+    #[serde(default)]
+    pub merged: bool,
     #[serde(default)]
     pub fabric_rev: u64,
 }

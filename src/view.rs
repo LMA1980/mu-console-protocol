@@ -776,10 +776,30 @@ impl StageState {
 pub enum PrState {
     #[default]
     None,
-    #[serde(alias = "draft")]
+    Draft,
     Open,
     Merged,
     Closed,
+}
+
+impl PrState {
+    /// True while a pull request is still active (`Draft` or `Open`).
+    #[must_use]
+    pub const fn is_active_pr(self) -> bool {
+        matches!(self, Self::Draft | Self::Open)
+    }
+
+    /// Uppercase badge label.
+    #[must_use]
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::None => "NONE",
+            Self::Draft => "DRAFT",
+            Self::Open => "OPEN",
+            Self::Merged => "MERGED",
+            Self::Closed => "CLOSED",
+        }
+    }
 }
 
 /// Why a siding is fading out.
@@ -811,8 +831,15 @@ pub struct Branch {
     /// Station index where the siding leaves the main line.
     pub fork_stage: u32,
     pub pr_state: PrState,
+    pub pr_number: Option<u32>,
     pub last_job: Option<u64>,
     pub phase: SidingPhase,
+    /// True while the branch is active and unmerged/undeleted.
+    pub live: bool,
+    /// Observed push / run count for the branch.
+    pub push_count: u32,
+    /// Last update timestamp in Unix epoch milliseconds.
+    pub updated_at_ms: u64,
 }
 
 /// A CI job drawn as a train.
@@ -824,10 +851,16 @@ pub struct Train {
     pub stage: u32,
     /// One signal per station (same order as [`RepoTopology::stations`]).
     pub stage_states: Vec<StageState>,
+    /// Worker node id per station (same order as [`RepoTopology::stations`]).
+    pub stage_nodes: Vec<Option<String>>,
     /// Fabric node carrying the job; `None` while queued.
     pub node_id: Option<String>,
     /// The carrying node left the fabric (`NODE LOST`).
     pub node_lost: bool,
+    /// Short or full commit SHA associated with this run.
+    pub commit_sha: String,
+    /// Queue timestamp in Unix epoch milliseconds.
+    pub queued_at_ms: u64,
 }
 
 impl Train {
@@ -844,6 +877,17 @@ impl Train {
     }
 }
 
+/// Chronological push/job summary entry for the upstream push cadence histogram.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PushRunSummary {
+    pub job_id: u64,
+    pub ref_name: String,
+    pub commit_sha: String,
+    pub status: StageState,
+    pub pr_number: Option<u32>,
+    pub queued_at_ms: u64,
+}
+
 /// Railway model of one repository (or the selected submodule's repo).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RepoTopology {
@@ -854,6 +898,8 @@ pub struct RepoTopology {
     pub stations: Vec<Station>,
     pub branches: Vec<Branch>,
     pub trains: Vec<Train>,
+    /// Chronological push history (oldest first) for cadence visualization.
+    pub push_history: Vec<PushRunSummary>,
     /// This repository's own submodules (interchange markers).
     pub submodules: Vec<SubmoduleRef>,
     /// Topology change counter shown as `FABRIC REV n`.
@@ -2301,7 +2347,8 @@ fn diff_topology(old: Option<&RepoTopology>, new: Option<&RepoTopology>, out: &m
                 && a.submodule == b.submodule
                 && a.default_branch == b.default_branch
                 && a.stations == b.stations
-                && a.submodules == b.submodules =>
+                && a.submodules == b.submodules
+                && a.push_history == b.push_history =>
         {
             if a.fabric_rev != b.fabric_rev {
                 out.push(Delta::FabricRev(b.fabric_rev));

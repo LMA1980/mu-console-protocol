@@ -109,7 +109,13 @@ fn gen_topology(r: &mut Rng) -> RepoTopology {
             ref_name: r.name("feat/b", 8),
             base_ref: "main".into(),
             fork_stage: r.below(n_st),
-            pr_state: r.pick(&[PrState::None, PrState::Open, PrState::Merged]),
+            pr_state: r.pick(&[
+                PrState::None,
+                PrState::Draft,
+                PrState::Open,
+                PrState::Merged,
+            ]),
+            pr_number: r.coin().then(|| 10 + r.below(90)),
             last_job: r.coin().then(|| r.next() % 100),
             phase: match r.below(3) {
                 0 => SidingPhase::UnderConstruction,
@@ -119,6 +125,9 @@ fn gen_topology(r: &mut Rng) -> RepoTopology {
                     since_epoch_ms: r.next() % 1_000,
                 },
             },
+            live: r.coin(),
+            push_count: 1 + r.below(5),
+            updated_at_ms: r.next() % 10_000,
         })
         .collect();
     let trains = (0..r.len(4))
@@ -127,8 +136,24 @@ fn gen_topology(r: &mut Rng) -> RepoTopology {
             ref_name: r.name("feat/b", 8),
             stage: r.below(n_st),
             stage_states: stations.iter().map(|_| r.pick(&STAGES)).collect(),
+            stage_nodes: stations
+                .iter()
+                .map(|_| r.coin().then(|| r.name("node-", 3)))
+                .collect(),
             node_id: r.coin().then(|| r.name("node-", 3)),
             node_lost: r.coin(),
+            commit_sha: r.name("sha", 4),
+            queued_at_ms: r.next() % 10_000,
+        })
+        .collect();
+    let push_history = (0..r.len(4))
+        .map(|i| PushRunSummary {
+            job_id: 100 + u64::try_from(i).unwrap_or(0),
+            ref_name: r.name("feat/b", 8),
+            commit_sha: r.name("sha", 4),
+            status: r.pick(&STAGES),
+            pr_number: r.coin().then(|| 10 + r.below(90)),
+            queued_at_ms: r.next() % 10_000,
         })
         .collect();
     RepoTopology {
@@ -140,6 +165,7 @@ fn gen_topology(r: &mut Rng) -> RepoTopology {
         stations,
         branches: sort_dedup(branches, |b| b.ref_name.clone()),
         trains: sort_dedup(trains, |t| t.job_id),
+        push_history,
         submodules: Vec::new(),
         fabric_rev: r.next() % 500,
         submodule_bump_pending: r.coin(),
@@ -515,8 +541,11 @@ fn stop_and_queue_flags() {
         ref_name: "feat/x".into(),
         stage: 0,
         stage_states: alloc::vec![StageState::Passed, StageState::Running],
+        stage_nodes: alloc::vec![Some("node-a".into()), None],
         node_id: None,
         node_lost: false,
+        commit_sha: "abc1234".into(),
+        queued_at_ms: 1_000,
     }];
     assert!(!t.stop());
     assert!(t.trains[0].queued());
@@ -1962,7 +1991,9 @@ fn unredacted_read_policies_and_log_formatting_helpers() {
 #[test]
 fn protocol_v12_obs_filter_commands_window_meta_known_services_and_paths() {
     use crate::dto::paths;
-    assert_eq!(PROTOCOL_VERSION, 12);
+    const {
+        assert!(PROTOCOL_VERSION >= 12);
+    }
 
     // UiCommand::SetObsFilter round-trips cleanly across postcard frames
     for cmd in [
@@ -2033,4 +2064,61 @@ fn protocol_v12_obs_filter_commands_window_meta_known_services_and_paths() {
     let mut patched = old_vm;
     apply_all(&mut patched, &deltas);
     assert_eq!(patched.observe, new_vm.observe);
+}
+
+#[test]
+fn protocol_v13_topology_roundtrip_and_diff_push_history() {
+    const {
+        assert!(PROTOCOL_VERSION == 13);
+    }
+    let mut r = Rng(77);
+    let mut topo_a = gen_topology(&mut r);
+    topo_a.branches = alloc::vec![Branch {
+        ref_name: "feat/3d".into(),
+        base_ref: "main".into(),
+        fork_stage: 0,
+        pr_state: PrState::Draft,
+        pr_number: Some(99),
+        last_job: Some(10),
+        phase: SidingPhase::Active,
+        live: true,
+        push_count: 4,
+        updated_at_ms: 1_793_563_200_000,
+    }];
+    topo_a.trains = alloc::vec![Train {
+        job_id: 10,
+        ref_name: "feat/3d".into(),
+        stage: 1,
+        stage_states: alloc::vec![StageState::Passed, StageState::Running],
+        stage_nodes: alloc::vec![Some("node-a".into()), Some("worker-riscv64".into())],
+        node_id: Some("worker-riscv64".into()),
+        node_lost: false,
+        commit_sha: "abcdef12".into(),
+        queued_at_ms: 1_793_563_200_000,
+    }];
+
+    let mut topo_b = topo_a.clone();
+    topo_b.push_history.push(PushRunSummary {
+        job_id: 999,
+        ref_name: "feat/3d".into(),
+        commit_sha: "abcdef12".into(),
+        status: StageState::Passed,
+        pr_number: Some(99),
+        queued_at_ms: 1_793_563_200_000,
+    });
+
+    let mut vm_a = ViewModel::default();
+    let mut vm_b = ViewModel::default();
+    vm_a.topology = Some(topo_a);
+    vm_b.topology = Some(topo_b.clone());
+    let deltas = diff(&vm_a, &vm_b);
+    let mut applied = vm_a;
+    apply_all(&mut applied, &deltas);
+    assert_eq!(applied.topology, Some(topo_b.clone()));
+
+    let frame = crate::encode(&DataEvent::Snapshot(applied.clone())).expect("encode v13");
+    let decoded: DataEvent = crate::decode(&frame).expect("decode v13");
+    assert_eq!(decoded, DataEvent::Snapshot(applied));
+    assert_eq!(topo_b.branches[0].pr_state.label(), "DRAFT");
+    assert!(topo_b.branches[0].pr_state.is_active_pr());
 }
