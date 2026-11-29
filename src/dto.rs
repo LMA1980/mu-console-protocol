@@ -2763,13 +2763,50 @@ pub mod paths {
     /// `/api/obs/v1/logs?q={q}&limit={limit}[&before={before}]` with RFC 3986 percent-encoding.
     #[must_use]
     pub fn obs_logs_query_page(q: &str, before: Option<&str>, limit: usize) -> String {
-        match before.map(str::trim).filter(|c| !c.is_empty()) {
-            Some(cursor) => format!(
-                "/api/obs/v1/logs?q={}&limit={limit}&before={}",
-                percent_encode_query(q),
-                percent_encode_query(cursor)
+        obs_logs_filtered(Some(q), None, None, before, limit)
+    }
+
+    /// `/api/obs/v1/logs?...` combining optional `q`, `service`, `severity`, `limit`, and `before`
+    /// parameters for server-side pre-pagination filtering with RFC 3986 percent-encoding.
+    #[must_use]
+    pub fn obs_logs_filtered(
+        query: Option<&str>,
+        service: Option<&str>,
+        severity: Option<crate::view::LogSeverity>,
+        before: Option<&str>,
+        limit: usize,
+    ) -> String {
+        let mut params: alloc::vec::Vec<String> = alloc::vec::Vec::new();
+        if let Some(q) = query.map(str::trim).filter(|s| !s.is_empty()) {
+            params.push(format!("q={}", percent_encode_query(q)));
+        }
+        if let Some(svc) = service.map(str::trim).filter(|s| !s.is_empty()) {
+            params.push(format!("service={}", percent_encode_query(svc)));
+        }
+        if let Some(sev) = severity {
+            let sev_str = match sev {
+                crate::view::LogSeverity::Info => "info",
+                crate::view::LogSeverity::Warn => "warn",
+                crate::view::LogSeverity::Error => "error",
+            };
+            params.push(format!("severity={sev_str}"));
+        }
+        params.push(format!("limit={limit}"));
+        if let Some(cursor) = before.map(str::trim).filter(|c| !c.is_empty()) {
+            params.push(format!("before={}", percent_encode_query(cursor)));
+        }
+        format!("/api/obs/v1/logs?{}", params.join("&"))
+    }
+
+    /// `/api/obs/v1/traces?[service={svc}&]limit={limit}` with RFC 3986 percent-encoding.
+    #[must_use]
+    pub fn obs_traces_filtered(service: Option<&str>, limit: usize) -> String {
+        match service.map(str::trim).filter(|s| !s.is_empty()) {
+            Some(svc) => format!(
+                "/api/obs/v1/traces?service={}&limit={limit}",
+                percent_encode_query(svc)
             ),
-            None => obs_logs_query(q, limit),
+            None => format!("/api/obs/v1/traces?limit={limit}"),
         }
     }
 
