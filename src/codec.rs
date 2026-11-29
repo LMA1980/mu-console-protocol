@@ -19,8 +19,11 @@ use serde::{de::DeserializeOwned, Serialize};
 /// SessionRoleDescriptor::unassigned, SessionRolesDialogModel::error_message;
 /// 9 = ObsLogWindowMeta on ObserveView, log pagination UiCommands/paths, and
 /// RFC 3986 query percent-encoding in Route::to_hash/try_from_hash;
-/// 10 = WorkerConfig::preferred_repo non-URL selection hint.
-pub const PROTOCOL_VERSION: u32 = 10;
+/// 10 = WorkerConfig::preferred_repo non-URL selection hint;
+/// 11 = Area::is_repo_scoped, multi-application A|B deployment selector
+/// (`UiCommand::SelectApplication`, `ViewModel::{ab_deployments, selected_application}`),
+/// and `*:unredacted.read` policy helpers.
+pub const PROTOCOL_VERSION: u32 = 11;
 
 /// Codec failure.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -140,6 +143,8 @@ mod tests {
                 repo: repo("LMA1980", "MuRegist"),
                 submodule: None,
             },
+            UiCommand::SelectApplication(Some("mu-registry".to_string())),
+            UiCommand::SelectApplication(None),
             UiCommand::Page {
                 panel: PanelId::Trainway,
                 cursor: 3,
@@ -236,6 +241,7 @@ mod tests {
             },
             DataEvent::Snapshot(ViewModel {
                 repos: vec![score.clone()],
+                selected_application: Some("mu-registry".to_string()),
                 ..ViewModel::default()
             }),
             DataEvent::Snapshot(ViewModel::default()),
@@ -243,6 +249,8 @@ mod tests {
                 Delta::FabricRev(483),
                 Delta::RepoUpsert(score),
                 Delta::RepoRemoved(repo("LMA1980", "old")),
+                Delta::SelectedApplication(Some("mu-registry".to_string())),
+                Delta::AbDeployments(vec![]),
             ]),
             DataEvent::Connection(ConnState::Reconnecting {
                 attempt: 2,

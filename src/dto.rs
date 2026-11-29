@@ -1457,6 +1457,21 @@ pub struct CiQueueDto {
     pub recent_jobs: Vec<CiQueueJobRecordDto>,
 }
 
+/// Policy granting unredacted diagnostic reads across all subsystems (`SubsystemId::System`).
+pub const POLICY_SYSTEM_UNREDACTED_READ: &str = "system:unredacted.read";
+/// Policy granting unredacted diagnostic reads for CI (`SubsystemId::Ci`).
+pub const POLICY_CI_UNREDACTED_READ: &str = "ci:unredacted.read";
+/// Policy granting unredacted diagnostic reads for CD (`SubsystemId::Cd`).
+pub const POLICY_CD_UNREDACTED_READ: &str = "cd:unredacted.read";
+/// Policy granting unredacted diagnostic reads for A|B Deploy (`SubsystemId::AbDeploy`).
+pub const POLICY_AB_UNREDACTED_READ: &str = "ab:unredacted.read";
+/// Policy granting unredacted diagnostic reads for Repository/Registry (`SubsystemId::Repository`).
+pub const POLICY_REG_UNREDACTED_READ: &str = "reg:unredacted.read";
+/// Policy granting unredacted diagnostic reads for Observability (`SubsystemId::Observability`).
+pub const POLICY_OBS_UNREDACTED_READ: &str = "obs:unredacted.read";
+/// Policy granting unredacted diagnostic reads for Model Runner (`SubsystemId::ModelRunner`).
+pub const POLICY_MR_UNREDACTED_READ: &str = "mr:unredacted.read";
+
 /// `GET /api/auth/session` and `POST /api/auth/redeem` response (`mu-auth` / `ActionRunner-controller`).
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub struct AuthSessionDto {
@@ -1496,6 +1511,78 @@ pub struct AuthSessionDto {
     pub preferences: Option<UserPreferencesDto>,
     #[serde(default)]
     pub display_name: Option<String>,
+}
+
+impl AuthSessionDto {
+    /// Return `true` when `policy` is present in an active, non-locked-down session.
+    #[must_use]
+    pub fn has_effective_policy(&self, policy: &str) -> bool {
+        self.authenticated
+            && !self.anonymous_lockdown
+            && !self.passkey_enrollment_required
+            && self.passkey_count > 0
+            && self.active_policies.iter().any(|p| p == policy)
+    }
+
+    /// Return `true` when the session holds either `system:unredacted.read` or the
+    /// specified subsystem `*:unredacted.read` policy.
+    #[must_use]
+    pub fn has_unredacted_read(&self, subsystem_policy: &str) -> bool {
+        self.has_effective_policy(POLICY_SYSTEM_UNREDACTED_READ)
+            || (subsystem_policy.ends_with(":unredacted.read")
+                && self.has_effective_policy(subsystem_policy))
+    }
+
+    /// Return `true` when the session holds unredacted diagnostic read for `subsystem`.
+    #[must_use]
+    pub fn has_unredacted_read_for(&self, subsystem: SubsystemId) -> bool {
+        match subsystem.unredacted_read_policy() {
+            Some(policy) => self.has_unredacted_read(policy),
+            None => self.has_effective_policy(POLICY_SYSTEM_UNREDACTED_READ),
+        }
+    }
+
+    /// Return `true` when `system:unredacted.read` is active on this session.
+    #[must_use]
+    pub fn has_system_unredacted_read(&self) -> bool {
+        self.has_effective_policy(POLICY_SYSTEM_UNREDACTED_READ)
+    }
+
+    /// Return `true` when `system:unredacted.read` or `ci:unredacted.read` is active.
+    #[must_use]
+    pub fn has_ci_unredacted_read(&self) -> bool {
+        self.has_unredacted_read(POLICY_CI_UNREDACTED_READ)
+    }
+
+    /// Return `true` when `system:unredacted.read` or `cd:unredacted.read` is active.
+    #[must_use]
+    pub fn has_cd_unredacted_read(&self) -> bool {
+        self.has_unredacted_read(POLICY_CD_UNREDACTED_READ)
+    }
+
+    /// Return `true` when `system:unredacted.read` or `ab:unredacted.read` is active.
+    #[must_use]
+    pub fn has_ab_unredacted_read(&self) -> bool {
+        self.has_unredacted_read(POLICY_AB_UNREDACTED_READ)
+    }
+
+    /// Return `true` when `system:unredacted.read` or `reg:unredacted.read` is active.
+    #[must_use]
+    pub fn has_reg_unredacted_read(&self) -> bool {
+        self.has_unredacted_read(POLICY_REG_UNREDACTED_READ)
+    }
+
+    /// Return `true` when `system:unredacted.read` or `obs:unredacted.read` is active.
+    #[must_use]
+    pub fn has_obs_unredacted_read(&self) -> bool {
+        self.has_unredacted_read(POLICY_OBS_UNREDACTED_READ)
+    }
+
+    /// Return `true` when `system:unredacted.read` or `mr:unredacted.read` is active.
+    #[must_use]
+    pub fn has_mr_unredacted_read(&self) -> bool {
+        self.has_unredacted_read(POLICY_MR_UNREDACTED_READ)
+    }
 }
 
 // ---------------------------------------------------------------- mu-auth & Platform DTOs
@@ -1570,6 +1657,21 @@ impl SubsystemId {
             Self::Observability => "obs",
             Self::ModelRunner => "mr",
             Self::Platform => "platform",
+        }
+    }
+
+    /// Canonical `*:unredacted.read` policy ID for this subsystem, if defined.
+    #[must_use]
+    pub const fn unredacted_read_policy(self) -> Option<&'static str> {
+        match self {
+            Self::System => Some(POLICY_SYSTEM_UNREDACTED_READ),
+            Self::Ci => Some(POLICY_CI_UNREDACTED_READ),
+            Self::Cd => Some(POLICY_CD_UNREDACTED_READ),
+            Self::AbDeploy => Some(POLICY_AB_UNREDACTED_READ),
+            Self::Repository => Some(POLICY_REG_UNREDACTED_READ),
+            Self::Observability => Some(POLICY_OBS_UNREDACTED_READ),
+            Self::ModelRunner => Some(POLICY_MR_UNREDACTED_READ),
+            Self::Platform => None,
         }
     }
 
@@ -2687,6 +2789,12 @@ pub mod paths {
     #[must_use]
     pub fn deployments(owner: &str, repo: &str, limit: u32) -> String {
         format!("/api/cd/deployments?repo={owner}/{repo}&limit={limit}")
+    }
+
+    /// `/api/cd/deployments?limit={limit}` (repo-agnostic deployed applications list).
+    #[must_use]
+    pub fn deployments_all(limit: u32) -> String {
+        format!("/api/cd/deployments?limit={limit}")
     }
 
     /// `/api/cd/runs?repo={owner}/{repo}&limit={limit}[&ecosystem={eco}]`.
