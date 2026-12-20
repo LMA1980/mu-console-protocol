@@ -25,6 +25,7 @@ extern crate std;
 pub mod codec;
 pub mod config;
 pub mod dto;
+pub mod m12;
 pub mod model;
 pub mod view;
 
@@ -47,5 +48,6 @@ pub use dto::{
     POLICY_MR_UNREDACTED_READ, POLICY_OBS_UNREDACTED_READ, POLICY_REG_UNREDACTED_READ,
     POLICY_SYSTEM_UNREDACTED_READ,
 };
+pub use m12::*;
 pub use model::*;
 pub use view::*;

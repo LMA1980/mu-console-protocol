@@ -1289,6 +1289,19 @@ pub enum UiCommand {
     LoadNewerObsLogs,
     /// Jump `OBS > Logs` immediately back to the live head window (`[0..500]`).
     JumpToLatestObsLogs,
+    /// Speculatively prefetch a likely adjacent tab or drill-down inside the worker.
+    PrefetchView {
+        route: Route,
+        #[serde(default)]
+        priority: crate::m12::PrefetchPriority,
+    },
+    /// Cancel one pending speculative prefetch or all queued prefetches (`None`).
+    CancelPrefetch {
+        #[serde(default)]
+        route_key: Option<String>,
+    },
+    /// Persist operator accessibility pacing, reduced-motion, and live-region prefs.
+    SetAccessibilityPrefs(crate::m12::AccessibilityPrefs),
 }
 
 /// Connection state of the worker's upstream streams.
@@ -1349,4 +1362,6 @@ pub enum DataEvent {
     Heartbeat {
         seq: u32,
     },
+    /// Status update from the bounded speculative prefetch queue.
+    PrefetchStatus(crate::m12::PrefetchStatus),
 }
