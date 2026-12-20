@@ -376,6 +376,12 @@ fn gen_view(r: &mut Rng) -> ViewModel {
             ModelRunnerView::default()
         },
         platform: PlatformSnapshotDto::default(),
+        qoe_scorecards: Vec::new(),
+        cad_dfm_scorecards: Vec::new(),
+        provenance_badges: Vec::new(),
+        conformal_intervals: Vec::new(),
+        accessibility: AccessibilityPrefs::default(),
+        prefetch_status: None,
     }
 }
 
@@ -2069,7 +2075,7 @@ fn protocol_v12_obs_filter_commands_window_meta_known_services_and_paths() {
 #[test]
 fn protocol_v13_topology_roundtrip_and_diff_push_history() {
     const {
-        assert!(PROTOCOL_VERSION == 13);
+        assert!(PROTOCOL_VERSION >= 13);
     }
     let mut r = Rng(77);
     let mut topo_a = gen_topology(&mut r);

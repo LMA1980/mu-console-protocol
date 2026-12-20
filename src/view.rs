@@ -17,6 +17,10 @@ use crate::dto::{
     SubsystemHealthSummary, SubsystemId, TlsHealthDto, UserProfileDto,
     POLICY_SYSTEM_UNREDACTED_READ,
 };
+use crate::m12::{
+    AccessibilityPrefs, CadDfmScorecard, ConformalStageInterval, MediaProvenanceBadge,
+    PrefetchStatus, QoeScorecard,
+};
 use crate::model::{
     Area, AuthReasonCode, DialogModel, RepoId, RoleLeaseView, SkipReason, SubmoduleId,
     DEFAULT_MAX_ACTIVE_ROLES_HEADER_CHARS,
@@ -2028,6 +2032,24 @@ pub struct ViewModel {
     /// `Area::Platform` configuration, users, invites, roles, folios, and audit feed.
     #[serde(default)]
     pub platform: PlatformSnapshotDto,
+    /// M12 multimodal QoE scorecards rendered in Observability & Model-Runner areas.
+    #[serde(default)]
+    pub qoe_scorecards: Vec<QoeScorecard>,
+    /// M12 Parametric CAD / 3D-printability DFM scorecards.
+    #[serde(default)]
+    pub cad_dfm_scorecards: Vec<CadDfmScorecard>,
+    /// M12 cryptographic `C2PA` / `AudioSeal` / `WAM` media provenance badges.
+    #[serde(default)]
+    pub provenance_badges: Vec<MediaProvenanceBadge>,
+    /// M12 split-conformal stage-duration prediction intervals for CI queues.
+    #[serde(default)]
+    pub conformal_intervals: Vec<ConformalStageInterval>,
+    /// M12 persisted accessibility pacing, reduced-motion, and live-region preferences.
+    #[serde(default)]
+    pub accessibility: AccessibilityPrefs,
+    /// Most recent status emitted by the bounded speculative prefetch queue.
+    #[serde(default)]
+    pub prefetch_status: Option<PrefetchStatus>,
 }
 
 impl Default for ViewModel {
@@ -2056,6 +2078,12 @@ impl Default for ViewModel {
             cd_runs: Vec::new(),
             model_runner: ModelRunnerView::default(),
             platform: PlatformSnapshotDto::default(),
+            qoe_scorecards: Vec::new(),
+            cad_dfm_scorecards: Vec::new(),
+            provenance_badges: Vec::new(),
+            conformal_intervals: Vec::new(),
+            accessibility: AccessibilityPrefs::default(),
+            prefetch_status: None,
         }
     }
 }
@@ -2104,6 +2132,12 @@ pub enum Delta {
     CdRuns(Vec<CdRunDto>),
     ModelRunner(ModelRunnerView),
     Platform(PlatformSnapshotDto),
+    QoeScorecards(Vec<QoeScorecard>),
+    CadDfmScorecards(Vec<CadDfmScorecard>),
+    ProvenanceBadges(Vec<MediaProvenanceBadge>),
+    ConformalIntervals(Vec<ConformalStageInterval>),
+    Accessibility(AccessibilityPrefs),
+    PrefetchStatus(Option<PrefetchStatus>),
 }
 
 fn upsert_sorted<T, K: Ord + ?Sized>(v: &mut Vec<T>, item: T, key: impl Fn(&T) -> &K) {
@@ -2148,6 +2182,12 @@ pub fn apply(vm: &mut ViewModel, delta: &Delta) {
         Delta::CdRuns(runs) => vm.cd_runs = runs.clone(),
         Delta::ModelRunner(mr) => vm.model_runner = mr.clone(),
         Delta::Platform(p) => vm.platform = p.clone(),
+        Delta::QoeScorecards(q) => vm.qoe_scorecards = q.clone(),
+        Delta::CadDfmScorecards(c) => vm.cad_dfm_scorecards = c.clone(),
+        Delta::ProvenanceBadges(b) => vm.provenance_badges = b.clone(),
+        Delta::ConformalIntervals(iv) => vm.conformal_intervals = iv.clone(),
+        Delta::Accessibility(a) => vm.accessibility = a.clone(),
+        Delta::PrefetchStatus(ps) => vm.prefetch_status = ps.clone(),
         Delta::FabricRev(_)
         | Delta::SubmoduleBumpPending(_)
         | Delta::BranchUpsert(_)
@@ -2335,6 +2375,24 @@ pub fn diff(old: &ViewModel, new: &ViewModel) -> Vec<Delta> {
     }
     if old.platform != new.platform {
         out.push(Delta::Platform(new.platform.clone()));
+    }
+    if old.qoe_scorecards != new.qoe_scorecards {
+        out.push(Delta::QoeScorecards(new.qoe_scorecards.clone()));
+    }
+    if old.cad_dfm_scorecards != new.cad_dfm_scorecards {
+        out.push(Delta::CadDfmScorecards(new.cad_dfm_scorecards.clone()));
+    }
+    if old.provenance_badges != new.provenance_badges {
+        out.push(Delta::ProvenanceBadges(new.provenance_badges.clone()));
+    }
+    if old.conformal_intervals != new.conformal_intervals {
+        out.push(Delta::ConformalIntervals(new.conformal_intervals.clone()));
+    }
+    if old.accessibility != new.accessibility {
+        out.push(Delta::Accessibility(new.accessibility.clone()));
+    }
+    if old.prefetch_status != new.prefetch_status {
+        out.push(Delta::PrefetchStatus(new.prefetch_status.clone()));
     }
     out
 }

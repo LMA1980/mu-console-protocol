@@ -27,8 +27,11 @@ use serde::{de::DeserializeOwned, Serialize};
 /// `ObsLogWindowMeta::{active_service, active_severity}`, `ObserveView::known_services`,
 /// `paths::{obs_logs_filtered, obs_traces_filtered}`);
 /// 13 = 2.5D Trainway per-step `Train::stage_nodes`, `PrState::Draft`,
-/// `Branch::{pr_number, live, push_count, updated_at_ms}`, and `RepoTopology::push_history`.
-pub const PROTOCOL_VERSION: u32 = 13;
+/// `Branch::{pr_number, live, push_count, updated_at_ms}`, and `RepoTopology::push_history`;
+/// 14 = M12 accessibility pacing prefs, QoE scorecards, bounded speculative prefetch
+/// commands/events, Parametric CAD DFM scorecards, C2PA/AudioSeal/WAM provenance badges,
+/// and split-conformal stage-duration intervals.
+pub const PROTOCOL_VERSION: u32 = 14;
 
 /// Codec failure.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -231,6 +234,14 @@ mod tests {
                 reason: Some("schema rollout".to_string()),
                 auto_clear_secs: Some(300),
             },
+            UiCommand::PrefetchView {
+                route: Route::for_area(Area::Observability),
+                priority: PrefetchPriority::AdjacentTab,
+            },
+            UiCommand::CancelPrefetch {
+                route_key: Some("#/observability/smartscape".to_string()),
+            },
+            UiCommand::SetAccessibilityPrefs(AccessibilityPrefs::open_dyslexic_preset(true)),
         ]
     }
 
@@ -284,6 +295,12 @@ mod tests {
                 platform: 1,
             }),
             DataEvent::Heartbeat { seq: 7 },
+            DataEvent::PrefetchStatus(PrefetchStatus {
+                route_key: "#/observability/smartscape".to_string(),
+                outcome: PrefetchOutcome::Hit,
+                cached_entries: 3,
+                max_entries: 8,
+            }),
         ]
     }
 
