@@ -23,7 +23,13 @@ pub use crate::view::{
     RepoStatus, RollbackReason, Slot, SmartscapeLayer, StageState, TestState, Visibility,
 };
 
-fn null_default<'de, D, T>(d: D) -> Result<T, D::Error>
+/// Deserialize a field, treating human-readable `null` values as `T::default()`
+/// while preserving raw binary encoding for formats such as `postcard`.
+///
+/// # Errors
+///
+/// Returns a deserialization error if the underlying value cannot be decoded.
+pub fn null_default<'de, D, T>(d: D) -> Result<T, D::Error>
 where
     D: Deserializer<'de>,
     T: Deserialize<'de> + Default,
@@ -32,6 +38,23 @@ where
         Ok(Option::<T>::deserialize(d)?.unwrap_or_default())
     } else {
         T::deserialize(d)
+    }
+}
+
+/// Deserialize a `bool`, treating human-readable `null` values as `true`
+/// while preserving raw binary encoding for formats such as `postcard`.
+///
+/// # Errors
+///
+/// Returns a deserialization error if the underlying value cannot be decoded.
+pub fn null_true<'de, D>(d: D) -> Result<bool, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    if d.is_human_readable() {
+        Ok(Option::<bool>::deserialize(d)?.unwrap_or(true))
+    } else {
+        bool::deserialize(d)
     }
 }
 
@@ -194,9 +217,9 @@ pub struct RepoDto {
 /// Envelope returned by `ActionRunner-controller` on `GET /api/repos`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct RepoListResponseDto {
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_default")]
     pub fabric_rev: u64,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_default")]
     pub authenticated: bool,
     #[serde(default, deserialize_with = "null_default")]
     pub repos: Vec<RepoDto>,
@@ -271,11 +294,11 @@ pub struct BranchDto {
     pub head_sha: String,
     #[serde(default, deserialize_with = "de_opt_job_id")]
     pub last_job: Option<u64>,
-    #[serde(default = "default_true")]
+    #[serde(default = "default_true", deserialize_with = "null_true")]
     pub live: bool,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_default")]
     pub push_count: u32,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_default")]
     pub updated_at_ms: u64,
 }
 
@@ -295,7 +318,7 @@ struct RawTrainDto {
     stage_nodes: Vec<Option<String>>,
     #[serde(default)]
     node_id: Option<String>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_default")]
     queued_at_ms: u64,
     #[serde(default)]
     pr_number: Option<u32>,
@@ -368,7 +391,7 @@ pub struct PushRunDto {
     pub status: StageState,
     #[serde(default)]
     pub pr_number: Option<u32>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_default")]
     pub queued_at_ms: u64,
 }
 
@@ -388,7 +411,7 @@ pub struct TopologyDto {
     pub trains: Vec<TrainDto>,
     #[serde(default, deserialize_with = "null_default")]
     pub push_history: Vec<PushRunDto>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_default")]
     pub fabric_rev: u64,
 }
 
@@ -402,7 +425,7 @@ pub struct BranchCreatedDto {
     pub base_ref: String,
     #[serde(default, deserialize_with = "null_default")]
     pub fork_stage: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_default")]
     pub fabric_rev: u64,
 }
 
@@ -413,9 +436,9 @@ pub struct BranchDeletedDto {
     pub repo: String,
     #[serde(rename = "ref")]
     pub ref_name: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_default")]
     pub merged: bool,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_default")]
     pub fabric_rev: u64,
 }
 
@@ -429,7 +452,7 @@ pub struct PrStateChangedDto {
     pub pr_state: PrState,
     #[serde(default)]
     pub pr_number: Option<u64>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_default")]
     pub fabric_rev: u64,
 }
 
@@ -451,7 +474,7 @@ pub struct JobStageChangedDto {
     pub stage_states: Vec<StageState>,
     #[serde(default)]
     pub node_id: Option<String>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_default")]
     pub fabric_rev: u64,
 }
 
@@ -462,7 +485,7 @@ struct RawNodeMembership {
     online: Option<bool>,
     #[serde(default)]
     change: Option<String>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_default")]
     fabric_rev: u64,
 }
 
@@ -472,7 +495,7 @@ struct RawNodeMembership {
 pub struct NodeMembershipChangedDto {
     pub node_id: String,
     pub online: bool,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_default")]
     pub fabric_rev: u64,
 }
 
@@ -504,11 +527,11 @@ pub struct DeploymentDto {
     /// Slot the candidate was staged into.
     pub staged_slot: Slot,
     pub outcome: GateOutcome,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_default")]
     pub it_passed: u32,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_default")]
     pub it_total: u32,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_default")]
     pub started_epoch_ms: u64,
 }
 
@@ -518,7 +541,7 @@ pub struct GateTestDto {
     pub name: String,
     pub critical: bool,
     pub state: TestState,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_default")]
     pub duration_ms: u64,
     #[serde(default)]
     pub crate_name: Option<String>,
@@ -537,12 +560,12 @@ pub struct GateDto {
     pub target_node: String,
     pub staged_slot: Slot,
     pub restore_slot: Slot,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_default")]
     pub lease_expires_epoch_ms: u64,
     pub outcome: GateOutcome,
     #[serde(default)]
     pub rollback_reason: Option<RollbackReason>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_default")]
     pub tainted: bool,
     /// Contract order (`.muconde/MuConDe.yml` -> `integration_tests`).
     pub tests: Vec<GateTestDto>,
@@ -558,11 +581,11 @@ pub struct LeaseDto {
     pub artifact_digest: String,
     pub active_slot: Slot,
     pub candidate_slot: Slot,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_default")]
     pub expires_epoch_ms: u64,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_default")]
     pub ttl_remaining_ms: u64,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_default")]
     pub promoted: bool,
 }
 
@@ -573,9 +596,9 @@ pub struct ItProgressDto {
     pub test_name: String,
     pub critical: bool,
     pub state: TestState,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_default")]
     pub duration_ms: u64,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_default")]
     pub timestamp_epoch_ms: u64,
 }
 
@@ -600,7 +623,7 @@ pub struct RolledBackDto {
 pub struct TaintedDto {
     pub deployment_id: String,
     pub artifact_digest: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_default")]
     pub reason: String,
 }
 
@@ -620,17 +643,17 @@ pub struct PackageDto {
     pub name: String,
     #[serde(default, deserialize_with = "null_default")]
     pub latest_version: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_default")]
     pub versions_count: u32,
     #[serde(default, deserialize_with = "null_default")]
     pub sha256_prefix: String,
     #[serde(default, deserialize_with = "null_default")]
     pub sha256: String,
-    #[serde(default, alias = "dependency_count")]
+    #[serde(default, alias = "dependency_count", deserialize_with = "null_default")]
     pub deps_count: u32,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_default")]
     pub yanked: bool,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_default")]
     pub tainted: bool,
     #[serde(default)]
     pub taint_reason: Option<String>,
@@ -687,21 +710,21 @@ pub struct TaintedDigestDto {
 /// `GET /api/reg/v1/cas/status` (`MuRegist` CAS storage health).
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub struct CasStatusDto {
-    #[serde(default, alias = "total_blobs")]
+    #[serde(default, alias = "total_blobs", deserialize_with = "null_default")]
     pub blob_count: u64,
-    #[serde(default, alias = "total_bytes")]
+    #[serde(default, alias = "total_bytes", deserialize_with = "null_default")]
     pub dedup_bytes: u64,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_default")]
     pub raw_bytes: u64,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_default")]
     pub dedup_savings_bytes: u64,
-    #[serde(default, alias = "dedup_ratio_bps")]
+    #[serde(default, alias = "dedup_ratio_bps", deserialize_with = "null_default")]
     pub dedup_ratio_bp: u32,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_default")]
     pub gc_watermark_pct: u32,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_default")]
     pub last_scrub_epoch_ms: u64,
-    #[serde(default, alias = "corrupted_blobs")]
+    #[serde(default, alias = "corrupted_blobs", deserialize_with = "null_default")]
     pub corrupt_blobs: u32,
 }
 
@@ -727,19 +750,19 @@ pub struct SmartscapeNodeDto {
     pub label: String,
     #[serde(default, deserialize_with = "null_default")]
     pub layer: SmartscapeLayer,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_default")]
     pub req_per_sec_bp: u32,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_default")]
     pub request_rate_rps: f64,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_default")]
     pub error_rate_bp: u32,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_default")]
     pub error_rate_pct: f64,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_default")]
     pub p95_ms: u32,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_default")]
     pub p95_latency_ms: f64,
-    #[serde(default = "default_true")]
+    #[serde(default = "default_true", deserialize_with = "null_true")]
     pub healthy: bool,
     #[serde(default, deserialize_with = "null_default")]
     pub health_state: String,
@@ -814,17 +837,17 @@ pub struct SmartscapeEdgeDto {
     pub to_id: String,
     #[serde(default, alias = "relation", deserialize_with = "null_default")]
     pub protocol: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_default")]
     pub call_rate_rps: u32,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_default")]
     pub request_rate_rps: f64,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_default")]
     pub error_rate_bp: u32,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_default")]
     pub error_rate_pct: f64,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_default")]
     pub p95_ms: u32,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_default")]
     pub p95_latency_ms: f64,
 }
 
@@ -912,15 +935,15 @@ pub struct TraceSpanDto {
     pub service: String,
     #[serde(default, alias = "span_name", deserialize_with = "null_default")]
     pub operation: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_default")]
     pub start_offset_us: u64,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_default")]
     pub duration_us: u64,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_default")]
     pub self_time_us: u64,
-    #[serde(default, alias = "is_critical_path")]
+    #[serde(default, alias = "is_critical_path", deserialize_with = "null_default")]
     pub critical_path: bool,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_default")]
     pub error: bool,
     #[serde(default, deserialize_with = "null_default")]
     pub status: String,
@@ -947,19 +970,19 @@ pub struct TraceDto {
     pub root_operation: String,
     #[serde(default, deserialize_with = "null_default")]
     pub domain: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_default")]
     pub duration_ms: u32,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_default")]
     pub duration_us: u64,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_default")]
     pub error: bool,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_default")]
     pub error_count: u32,
     #[serde(default, deserialize_with = "null_default")]
     pub status: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_default")]
     pub slow_p99: bool,
-    #[serde(default, alias = "start_epoch_ms")]
+    #[serde(default, alias = "start_epoch_ms", deserialize_with = "null_default")]
     pub started_epoch_ms: u64,
     #[serde(default, deserialize_with = "null_default")]
     pub spans: Vec<TraceSpanDto>,
@@ -995,19 +1018,19 @@ pub struct ProblemDto {
     pub category: ProblemCategory,
     #[serde(default, deserialize_with = "null_default")]
     pub severity: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_default")]
     pub burn_rate_bp: u32,
     #[serde(default, deserialize_with = "null_default")]
     pub impacted_entity: String,
     #[serde(default, deserialize_with = "null_default")]
     pub root_cause_trace_id: String,
-    #[serde(default = "default_true")]
+    #[serde(default = "default_true", deserialize_with = "null_true")]
     pub active: bool,
     #[serde(default, deserialize_with = "null_default")]
     pub status: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_default")]
     pub causal_chain: Vec<String>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_default")]
     pub confidence_score: f64,
     #[serde(default, deserialize_with = "null_default")]
     pub root_cause_service: String,
@@ -1017,7 +1040,7 @@ pub struct ProblemDto {
     pub root_cause_error_message: Option<String>,
     #[serde(default, deserialize_with = "null_default")]
     pub summary: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_default")]
     pub affected_services: Vec<String>,
     #[serde(default)]
     pub ai_diagnosis: Option<String>,
@@ -1040,7 +1063,7 @@ impl ProblemDto {
 /// `GET /api/obs/v1/logs`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct OtelLogDto {
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_default")]
     pub timestamp_ms: u64,
     #[serde(default, alias = "severity_text", deserialize_with = "null_default")]
     pub severity: LogSeverity,
@@ -1059,15 +1082,15 @@ pub struct MetricSeriesDto {
     pub service: String,
     #[serde(default, deserialize_with = "null_default")]
     pub hardware_class: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_default")]
     pub rps: u32,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_default")]
     pub error_rate_bp: u32,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_default")]
     pub p50_ms: u32,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_default")]
     pub p95_ms: u32,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_default")]
     pub p99_ms: u32,
     #[serde(default, deserialize_with = "null_default")]
     pub exemplar_trace_id: String,
@@ -1287,33 +1310,33 @@ impl RawMetricPointDto {
 /// `GET /api/obs/v1/store/status`.
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 pub struct StoreStatusDto {
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_default")]
     pub hot_duckdb_rows: u64,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_default")]
     pub hot_spans: u64,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_default")]
     pub hot_logs: u64,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_default")]
     pub hot_metric_points: u64,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_default")]
     pub hot_duckdb_bytes: u64,
-    #[serde(default, alias = "parquet_segments")]
+    #[serde(default, alias = "parquet_segments", deserialize_with = "null_default")]
     pub cold_parquet_partitions: u32,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_default")]
     pub cold_parquet_rows: u64,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_default")]
     pub cold_spans: u64,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_default")]
     pub cold_logs: u64,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_default")]
     pub cold_metric_points: u64,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_default")]
     pub cold_parquet_bytes: u64,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_default")]
     pub zstd_compression_bp: u32,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_default")]
     pub estimated_compression_ratio: f64,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_default")]
     pub retention_days: u32,
     #[serde(default, deserialize_with = "null_default")]
     pub oldest_watermark_iso: String,
@@ -1358,25 +1381,25 @@ impl StoreStatusDto {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ClusterNodeDto {
     pub node_id: String,
-    #[serde(default, alias = "online")]
+    #[serde(default, alias = "online", deserialize_with = "null_default")]
     pub is_online: bool,
     #[serde(default, deserialize_with = "null_default")]
     pub arch: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_default")]
     pub active_slots: u32,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_default")]
     pub max_slots: u32,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_default")]
     pub cpu_load_pct: f64,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_default")]
     pub ram_used_mb: u64,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_default")]
     pub ram_total_mb: u64,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_default")]
     pub btrfs_enabled: bool,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_default")]
     pub exclusive_locked: bool,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_default")]
     pub last_seen_secs_ago: u64,
     #[serde(default, deserialize_with = "null_default")]
     pub tags: Vec<String>,
@@ -1412,19 +1435,19 @@ pub struct CiQueueJobSpecDto {
 /// `metrics` nested object inside [`CiQueueJobRecordDto`] (`GET /api/queue`).
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 pub struct CiQueueMetricsDto {
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_default")]
     pub quality_score: u32,
     #[serde(default, deserialize_with = "null_default")]
     pub letter_grade: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_default")]
     pub coverage_pct: f64,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_default")]
     pub tests_passed: u32,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_default")]
     pub tests_total: u32,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_default")]
     pub clippy_warnings: u32,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_default")]
     pub advisories_count: u32,
     #[serde(default, deserialize_with = "null_default")]
     pub benchmark_summary: String,
@@ -1433,9 +1456,9 @@ pub struct CiQueueMetricsDto {
 /// `status.details` nested object inside [`CiQueueStageStatusDto`].
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub struct CiQueueStageDetailsDto {
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_default")]
     pub duration_secs: u64,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_default")]
     pub exit_code: i32,
     #[serde(default)]
     pub skip_reason: Option<SkipReason>,
@@ -1459,7 +1482,7 @@ pub struct CiQueueStageDto {
     pub name: String,
     #[serde(default)]
     pub assigned_node: Option<String>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_default")]
     pub threads: u32,
     #[serde(default, deserialize_with = "null_default")]
     pub status: CiQueueStageStatusDto,
@@ -1502,11 +1525,11 @@ pub struct CiQueueJobRecordDto {
     pub metrics: Option<CiQueueMetricsDto>,
     #[serde(default, deserialize_with = "null_default")]
     pub stages: Vec<CiQueueStageDto>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_default")]
     pub elapsed_secs: u64,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_default")]
     pub wait_secs: u64,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_default")]
     pub position: u32,
     #[serde(default)]
     pub record: Option<CiQueueJobInnerDto>,
@@ -1537,9 +1560,9 @@ impl CiQueueJobRecordDto {
 /// `GET /api/queue` response (`ActionRunner-controller`).
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 pub struct CiQueueDto {
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_default")]
     pub queue_depth: u32,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_default")]
     pub concurrency: u32,
     #[serde(default, deserialize_with = "null_default")]
     pub active_jobs: Vec<CiQueueJobRecordDto>,
@@ -1567,21 +1590,21 @@ pub const POLICY_MR_UNREDACTED_READ: &str = "mr:unredacted.read";
 /// `GET /api/auth/session` and `POST /api/auth/redeem` response (`mu-auth` / `ActionRunner-controller`).
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub struct AuthSessionDto {
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_default")]
     pub authenticated: bool,
     #[serde(default)]
     pub github_login: Option<String>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_default")]
     pub invite_bound: bool,
     #[serde(default)]
     pub role: Option<String>,
     #[serde(default)]
     pub reason_code: Option<AuthReasonCode>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_default")]
     pub passkey_count: u32,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_default")]
     pub passkey_enrollment_required: bool,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_default")]
     pub anonymous_lockdown: bool,
     #[serde(default)]
     pub baseline_role: Option<String>,
@@ -1914,13 +1937,13 @@ pub enum MaintenanceMode {
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub struct MaintenanceOverrideDto {
     pub subsystem: SubsystemId,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_default")]
     pub status: SubsystemStatus,
     #[serde(default)]
     pub reason: Option<String>,
     #[serde(default)]
     pub updated_by: Option<String>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_default")]
     pub updated_at_ms: u64,
     #[serde(default)]
     pub auto_clear_at_ms: Option<u64>,
@@ -1961,11 +1984,11 @@ pub struct RoleActivationDto {
     pub hard_ttl_secs: Option<u64>,
     #[serde(default)]
     pub idle_ttl_secs: Option<u64>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_default")]
     pub renew_window_secs: u64,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_default")]
     pub renew_extend_secs: u64,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_default")]
     pub max_renewals: u32,
 }
 
@@ -2046,9 +2069,9 @@ pub struct RoleSpecDto {
     pub display_name: Option<String>,
     #[serde(default, deserialize_with = "null_default")]
     pub description: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_default")]
     pub activation: RoleActivationDto,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_default")]
     pub step_up: StepUpRequirement,
 }
 
@@ -2090,7 +2113,7 @@ pub struct PolicyFolioDto {
     pub display_name: String,
     #[serde(default, deserialize_with = "null_default")]
     pub description: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_default")]
     pub origin: FolioOrigin,
     #[serde(default)]
     pub owner_subsystem: Option<SubsystemId>,
@@ -2131,9 +2154,9 @@ pub struct PasskeySummaryDto {
     pub credential_id: String,
     #[serde(default)]
     pub label: Option<String>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_default")]
     pub sign_count: u32,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_default")]
     pub created_at_ms: u64,
     #[serde(default)]
     pub last_used_at_ms: Option<u64>,
@@ -2142,9 +2165,9 @@ pub struct PasskeySummaryDto {
 /// Persisted UI skin & accessibility font preferences attached to a user profile.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub struct UserPreferencesDto {
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_default")]
     pub skin: ConsoleSkin,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_default")]
     pub font: CrtFont,
 }
 
@@ -2154,13 +2177,13 @@ pub struct UserProfileDto {
     pub github_login: String,
     #[serde(default)]
     pub display_name: Option<String>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_default")]
     pub preferences: UserPreferencesDto,
     #[serde(default, deserialize_with = "null_default")]
     pub bound_roles: Vec<String>,
     #[serde(default, deserialize_with = "null_default")]
     pub passkeys: Vec<PasskeySummaryDto>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_default")]
     pub passkey_count: u32,
 }
 
@@ -2172,11 +2195,11 @@ pub struct PlatformUserDto {
     pub display_name: Option<String>,
     #[serde(default, deserialize_with = "null_default")]
     pub bound_roles: Vec<String>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_default")]
     pub passkey_count: u32,
     #[serde(default)]
     pub last_seen_ms: Option<u64>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_default")]
     pub is_platform_admin: bool,
 }
 
@@ -2190,13 +2213,13 @@ pub struct InviteRecordDto {
     pub note: Option<String>,
     #[serde(default)]
     pub created_by: Option<String>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_default")]
     pub created_at_ms: u64,
     #[serde(default)]
     pub redeemed_by: Option<String>,
     #[serde(default)]
     pub redeemed_at_ms: Option<u64>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_default")]
     pub revoked: bool,
 }
 
@@ -2220,7 +2243,7 @@ pub struct AuditActivityEntryDto {
     pub action: String,
     #[serde(default)]
     pub target: Option<String>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_default")]
     pub outcome: String,
 }
 
@@ -2239,7 +2262,7 @@ pub struct PlatformSnapshotDto {
     pub folios: Vec<PolicyFolioDto>,
     #[serde(default, deserialize_with = "null_default")]
     pub policies: Vec<PolicyDto>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_default")]
     pub role_folio_index: RoleFolioIndexDto,
     #[serde(default, deserialize_with = "null_default")]
     pub recent_activity: Vec<AuditActivityEntryDto>,
@@ -2251,42 +2274,42 @@ pub struct PlatformSnapshotDto {
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub struct SubsystemStatusEntryDto {
     pub subsystem: SubsystemId,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_default")]
     pub effective_status: SubsystemStatus,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_default")]
     pub probe_status: SubsystemStatus,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_default")]
     pub mode: MaintenanceMode,
     #[serde(default, deserialize_with = "null_default")]
     pub summary: String,
     #[serde(default)]
     pub updated_by: Option<String>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_default")]
     pub updated_at_ms: u64,
     #[serde(default)]
     pub auto_clear_at_ms: Option<u64>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_default")]
     pub active_incidents: u32,
 }
 
 /// Per-subsystem health record stored inside [`SubsystemHealthSummary`].
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub struct SubsystemHealthEntry {
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_default")]
     pub status: SubsystemStatus,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_default")]
     pub probe_status: SubsystemStatus,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_default")]
     pub mode: MaintenanceMode,
     #[serde(default, deserialize_with = "null_default")]
     pub summary: String,
     #[serde(default)]
     pub updated_by: Option<String>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_default")]
     pub updated_at_ms: u64,
     #[serde(default)]
     pub auto_clear_at_ms: Option<u64>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_default")]
     pub active_incidents: u32,
 }
 
@@ -2316,7 +2339,7 @@ pub struct SubsystemHealthSummary {
     pub observability: SubsystemHealthEntry,
     pub model_runner: SubsystemHealthEntry,
     pub platform: SubsystemHealthEntry,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_default")]
     pub updated_at_ms: u64,
 }
 
@@ -2497,9 +2520,9 @@ pub struct CdStepDto {
     pub step_id: String,
     #[serde(default, deserialize_with = "null_default")]
     pub label: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_default")]
     pub state: CdRunState,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_default")]
     pub duration_ms: u64,
     #[serde(default)]
     pub skip_reason: Option<SkipReason>,
@@ -2529,17 +2552,17 @@ pub struct CdRunFailurePinpointDto {
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub struct CdRunDto {
     pub run_id: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_default")]
     pub ecosystem: CdEcosystem,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_default")]
     pub repo: RepoId,
     #[serde(default, deserialize_with = "null_default")]
     pub ref_name: String,
     #[serde(default, deserialize_with = "null_default")]
     pub commit_sha: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_default")]
     pub state: CdRunState,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_default")]
     pub started_epoch_ms: u64,
     #[serde(default)]
     pub finished_epoch_ms: Option<u64>,
@@ -2568,7 +2591,7 @@ pub struct AbRollbackRequestDto {
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub struct AbRollbackResponseDto {
     pub deployment_id: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_default")]
     pub restored_slot: Slot,
     #[serde(default)]
     pub tainted_digest: Option<String>,
@@ -2582,30 +2605,30 @@ pub struct ResidentModelStatusDto {
     pub model_id: String,
     #[serde(default, deserialize_with = "null_default")]
     pub cluster: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_default")]
     pub is_alive: bool,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_default")]
     pub n_ctx: u32,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_default")]
     pub mlock_bytes: u64,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_default")]
     pub memlock_ceiling_bytes: u64,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_default")]
     pub queue_depth: u32,
 }
 
 /// `GET /api/mr/v1/status` response (`folio:mr:read`).
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub struct ModelRunnerStatusDto {
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_default")]
     pub total_queue_depth: u32,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_default")]
     pub is_executing: bool,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_default")]
     pub estimated_wait_ms: u64,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_default")]
     pub mlock_used_bytes: u64,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_default")]
     pub memlock_ceiling_bytes: u64,
     #[serde(default, deserialize_with = "null_default")]
     pub models: Vec<ResidentModelStatusDto>,
@@ -2619,9 +2642,9 @@ pub struct WireGuardPeerSummaryDto {
     pub allowed_ips: String,
     #[serde(default)]
     pub latest_handshake_epoch_ms: Option<u64>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_default")]
     pub rx_bytes: u64,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_default")]
     pub tx_bytes: u64,
 }
 
@@ -2650,19 +2673,19 @@ pub struct IngressRouteDto {
     pub route_id: String,
     pub path_prefix: String,
     pub upstream_url: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_default")]
     pub service_name: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_default")]
     pub strip_prefix: bool,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_default")]
     pub auth_required: bool,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_default")]
     pub request_count: u64,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_default")]
     pub request_rate_rps: f64,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_default")]
     pub error_rate_pct: f64,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_default")]
     pub p95_latency_ms: f64,
 }
 
@@ -2673,17 +2696,17 @@ impl Eq for IngressRouteDto {}
 pub struct IngressUpstreamDto {
     pub upstream_id: String,
     pub target_url: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_default")]
     pub service_name: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_default")]
     pub health_state: String, // "HEALTHY", "DEGRADED", "UNHEALTHY"
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_default")]
     pub latency_ms: f64,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_default")]
     pub success_rate_pct: f64,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_default")]
     pub active_connections: u32,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_default")]
     pub last_check_ms: i64,
 }
 
@@ -2694,24 +2717,24 @@ impl Eq for IngressUpstreamDto {}
 pub struct TlsHealthDto {
     pub domain: String,
     pub certificate_issuer: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_default")]
     pub valid_until_epoch_ms: i64,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_default")]
     pub days_remaining: i32,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_default")]
     pub alpn_protocols: Vec<String>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_default")]
     pub ocsp_stapling: bool,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_default")]
     pub mutual_tls: bool,
 }
 
 /// Aggregate Ingress overview bundle.
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 pub struct IngressOverviewDto {
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_default")]
     pub routes: Vec<IngressRouteDto>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_default")]
     pub upstreams: Vec<IngressUpstreamDto>,
     #[serde(default)]
     pub tls_health: Option<TlsHealthDto>,
@@ -3060,5 +3083,900 @@ pub mod paths {
     #[must_use]
     pub fn job_obs_log_id(job_id: &str) -> String {
         format!("/api/obs/v1/jobs/{job_id}/log")
+    }
+}
+
+#[cfg(test)]
+mod null_safe_tests {
+    use super::*;
+    use alloc::vec;
+    use serde::de::{
+        self, EnumAccess, IntoDeserializer, MapAccess, SeqAccess, VariantAccess, Visitor,
+    };
+
+    #[derive(Debug, Clone, PartialEq)]
+    enum JsonValue {
+        Null,
+        Bool(bool),
+        UInt(u64),
+        Int(i64),
+        Float(f64),
+        Str(String),
+        Array(Vec<JsonValue>),
+        Object(Vec<(String, JsonValue)>),
+    }
+
+    #[derive(Debug)]
+    struct JsonError(String);
+
+    impl fmt::Display for JsonError {
+        fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+            f.write_str(&self.0)
+        }
+    }
+
+    impl std::error::Error for JsonError {}
+
+    impl de::Error for JsonError {
+        fn custom<T: fmt::Display>(msg: T) -> Self {
+            Self(msg.to_string())
+        }
+    }
+
+    struct JsonParser<'a> {
+        bytes: &'a [u8],
+        pos: usize,
+    }
+
+    impl<'a> JsonParser<'a> {
+        fn new(input: &'a str) -> Self {
+            Self {
+                bytes: input.as_bytes(),
+                pos: 0,
+            }
+        }
+
+        fn skip_ws(&mut self) {
+            while let Some(&b) = self.bytes.get(self.pos) {
+                if matches!(b, b' ' | b'\t' | b'\r' | b'\n') {
+                    self.pos += 1;
+                } else {
+                    break;
+                }
+            }
+        }
+
+        fn peek(&mut self) -> Option<u8> {
+            self.skip_ws();
+            self.bytes.get(self.pos).copied()
+        }
+
+        fn expect_literal(&mut self, lit: &[u8]) -> Result<(), JsonError> {
+            if self.bytes[self.pos..].starts_with(lit) {
+                self.pos += lit.len();
+                Ok(())
+            } else {
+                Err(JsonError(format!(
+                    "expected literal at offset {}",
+                    self.pos
+                )))
+            }
+        }
+
+        fn parse_string(&mut self) -> Result<String, JsonError> {
+            self.skip_ws();
+            if self.bytes.get(self.pos) != Some(&b'"') {
+                return Err(JsonError(format!("expected '\"' at offset {}", self.pos)));
+            }
+            self.pos += 1;
+            let mut out = String::new();
+            while let Some(&b) = self.bytes.get(self.pos) {
+                self.pos += 1;
+                match b {
+                    b'"' => return Ok(out),
+                    b'\\' => {
+                        let esc = *self
+                            .bytes
+                            .get(self.pos)
+                            .ok_or_else(|| JsonError("unterminated escape".into()))?;
+                        self.pos += 1;
+                        match esc {
+                            b'"' => out.push('"'),
+                            b'\\' => out.push('\\'),
+                            b'/' => out.push('/'),
+                            b'b' => out.push('\u{0008}'),
+                            b'f' => out.push('\u{000C}'),
+                            b'n' => out.push('\n'),
+                            b'r' => out.push('\r'),
+                            b't' => out.push('\t'),
+                            b'u' => {
+                                let end = self.pos + 4;
+                                let hex = core::str::from_utf8(
+                                    self.bytes
+                                        .get(self.pos..end)
+                                        .ok_or_else(|| JsonError("short \\u escape".into()))?,
+                                )
+                                .map_err(|_| JsonError("invalid utf-8 escape".into()))?;
+                                let code = u32::from_str_radix(hex, 16)
+                                    .map_err(|_| JsonError("invalid hex escape".into()))?;
+                                let ch = char::from_u32(code)
+                                    .ok_or_else(|| JsonError("invalid scalar value".into()))?;
+                                out.push(ch);
+                                self.pos = end;
+                            }
+                            _ => {
+                                return Err(JsonError(format!("unknown escape \\{}", esc as char)))
+                            }
+                        }
+                    }
+                    _ => out.push(b as char),
+                }
+            }
+            Err(JsonError("unterminated string".into()))
+        }
+
+        fn parse_number(&mut self) -> Result<JsonValue, JsonError> {
+            self.skip_ws();
+            let start = self.pos;
+            if self.bytes.get(self.pos) == Some(&b'-') {
+                self.pos += 1;
+            }
+            let mut is_float = false;
+            while let Some(&b) = self.bytes.get(self.pos) {
+                match b {
+                    b'0'..=b'9' => self.pos += 1,
+                    b'.' | b'e' | b'E' | b'+' | b'-' => {
+                        is_float = true;
+                        self.pos += 1;
+                    }
+                    _ => break,
+                }
+            }
+            let raw = core::str::from_utf8(&self.bytes[start..self.pos])
+                .map_err(|_| JsonError("invalid number".into()))?;
+            if !is_float {
+                if let Ok(u) = raw.parse::<u64>() {
+                    return Ok(JsonValue::UInt(u));
+                }
+                if let Ok(i) = raw.parse::<i64>() {
+                    return Ok(JsonValue::Int(i));
+                }
+            }
+            raw.parse::<f64>()
+                .map(JsonValue::Float)
+                .map_err(|_| JsonError(format!("invalid number {raw}")))
+        }
+
+        fn parse_value(&mut self) -> Result<JsonValue, JsonError> {
+            match self.peek() {
+                Some(b'n') => {
+                    self.expect_literal(b"null")?;
+                    Ok(JsonValue::Null)
+                }
+                Some(b't') => {
+                    self.expect_literal(b"true")?;
+                    Ok(JsonValue::Bool(true))
+                }
+                Some(b'f') => {
+                    self.expect_literal(b"false")?;
+                    Ok(JsonValue::Bool(false))
+                }
+                Some(b'"') => self.parse_string().map(JsonValue::Str),
+                Some(b'[') => {
+                    self.pos += 1;
+                    let mut items = Vec::new();
+                    if self.peek() == Some(b']') {
+                        self.pos += 1;
+                        return Ok(JsonValue::Array(items));
+                    }
+                    loop {
+                        items.push(self.parse_value()?);
+                        match self.peek() {
+                            Some(b',') => self.pos += 1,
+                            Some(b']') => {
+                                self.pos += 1;
+                                return Ok(JsonValue::Array(items));
+                            }
+                            _ => return Err(JsonError("expected ',' or ']'".into())),
+                        }
+                    }
+                }
+                Some(b'{') => {
+                    self.pos += 1;
+                    let mut entries = Vec::new();
+                    if self.peek() == Some(b'}') {
+                        self.pos += 1;
+                        return Ok(JsonValue::Object(entries));
+                    }
+                    loop {
+                        let key = self.parse_string()?;
+                        if self.peek() != Some(b':') {
+                            return Err(JsonError("expected ':'".into()));
+                        }
+                        self.pos += 1;
+                        let val = self.parse_value()?;
+                        entries.push((key, val));
+                        match self.peek() {
+                            Some(b',') => self.pos += 1,
+                            Some(b'}') => {
+                                self.pos += 1;
+                                return Ok(JsonValue::Object(entries));
+                            }
+                            _ => return Err(JsonError("expected ',' or '}'".into())),
+                        }
+                    }
+                }
+                Some(b'-' | b'0'..=b'9') => self.parse_number(),
+                _ => Err(JsonError(format!("unexpected byte at offset {}", self.pos))),
+            }
+        }
+    }
+
+    struct JsonSeq(alloc::vec::IntoIter<JsonValue>);
+
+    impl<'de> SeqAccess<'de> for JsonSeq {
+        type Error = JsonError;
+
+        fn next_element_seed<T: de::DeserializeSeed<'de>>(
+            &mut self,
+            seed: T,
+        ) -> Result<Option<T::Value>, Self::Error> {
+            match self.0.next() {
+                Some(val) => seed.deserialize(val).map(Some),
+                None => Ok(None),
+            }
+        }
+    }
+
+    struct JsonMap {
+        iter: alloc::vec::IntoIter<(String, JsonValue)>,
+        value: Option<JsonValue>,
+    }
+
+    impl<'de> MapAccess<'de> for JsonMap {
+        type Error = JsonError;
+
+        fn next_key_seed<K: de::DeserializeSeed<'de>>(
+            &mut self,
+            seed: K,
+        ) -> Result<Option<K::Value>, Self::Error> {
+            match self.iter.next() {
+                Some((k, v)) => {
+                    self.value = Some(v);
+                    seed.deserialize(k.into_deserializer()).map(Some)
+                }
+                None => Ok(None),
+            }
+        }
+
+        fn next_value_seed<V: de::DeserializeSeed<'de>>(
+            &mut self,
+            seed: V,
+        ) -> Result<V::Value, Self::Error> {
+            let v = self
+                .value
+                .take()
+                .ok_or_else(|| JsonError("missing map value".into()))?;
+            seed.deserialize(v)
+        }
+    }
+
+    struct UnitEnumAccess(String);
+
+    impl<'de> EnumAccess<'de> for UnitEnumAccess {
+        type Error = JsonError;
+        type Variant = UnitVariant;
+
+        fn variant_seed<V: de::DeserializeSeed<'de>>(
+            self,
+            seed: V,
+        ) -> Result<(V::Value, Self::Variant), Self::Error> {
+            let val = seed.deserialize(self.0.into_deserializer())?;
+            Ok((val, UnitVariant))
+        }
+    }
+
+    struct UnitVariant;
+
+    impl<'de> VariantAccess<'de> for UnitVariant {
+        type Error = JsonError;
+
+        fn unit_variant(self) -> Result<(), Self::Error> {
+            Ok(())
+        }
+
+        fn newtype_variant_seed<T: de::DeserializeSeed<'de>>(
+            self,
+            _seed: T,
+        ) -> Result<T::Value, Self::Error> {
+            Err(JsonError("unexpected newtype variant".into()))
+        }
+
+        fn tuple_variant<V: Visitor<'de>>(
+            self,
+            _len: usize,
+            _visitor: V,
+        ) -> Result<V::Value, Self::Error> {
+            Err(JsonError("unexpected tuple variant".into()))
+        }
+
+        fn struct_variant<V: Visitor<'de>>(
+            self,
+            _fields: &'static [&'static str],
+            _visitor: V,
+        ) -> Result<V::Value, Self::Error> {
+            Err(JsonError("unexpected struct variant".into()))
+        }
+    }
+
+    struct ObjEnumAccess(String, JsonValue);
+
+    impl<'de> EnumAccess<'de> for ObjEnumAccess {
+        type Error = JsonError;
+        type Variant = ObjVariant;
+
+        fn variant_seed<V: de::DeserializeSeed<'de>>(
+            self,
+            seed: V,
+        ) -> Result<(V::Value, Self::Variant), Self::Error> {
+            let val = seed.deserialize(self.0.into_deserializer())?;
+            Ok((val, ObjVariant(self.1)))
+        }
+    }
+
+    struct ObjVariant(JsonValue);
+
+    impl<'de> VariantAccess<'de> for ObjVariant {
+        type Error = JsonError;
+
+        fn unit_variant(self) -> Result<(), Self::Error> {
+            Err(JsonError("expected unit variant".into()))
+        }
+
+        fn newtype_variant_seed<T: de::DeserializeSeed<'de>>(
+            self,
+            seed: T,
+        ) -> Result<T::Value, Self::Error> {
+            seed.deserialize(self.0)
+        }
+
+        fn tuple_variant<V: Visitor<'de>>(
+            self,
+            _len: usize,
+            visitor: V,
+        ) -> Result<V::Value, Self::Error> {
+            de::Deserializer::deserialize_seq(self.0, visitor)
+        }
+
+        fn struct_variant<V: Visitor<'de>>(
+            self,
+            _fields: &'static [&'static str],
+            visitor: V,
+        ) -> Result<V::Value, Self::Error> {
+            de::Deserializer::deserialize_map(self.0, visitor)
+        }
+    }
+
+    impl<'de> Deserializer<'de> for JsonValue {
+        type Error = JsonError;
+
+        fn is_human_readable(&self) -> bool {
+            true
+        }
+
+        fn deserialize_any<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value, Self::Error> {
+            match self {
+                Self::Null => visitor.visit_unit(),
+                Self::Bool(b) => visitor.visit_bool(b),
+                Self::UInt(u) => visitor.visit_u64(u),
+                Self::Int(i) => visitor.visit_i64(i),
+                Self::Float(f) => visitor.visit_f64(f),
+                Self::Str(s) => visitor.visit_string(s),
+                Self::Array(items) => visitor.visit_seq(JsonSeq(items.into_iter())),
+                Self::Object(entries) => visitor.visit_map(JsonMap {
+                    iter: entries.into_iter(),
+                    value: None,
+                }),
+            }
+        }
+
+        fn deserialize_option<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value, Self::Error> {
+            match self {
+                Self::Null => visitor.visit_none(),
+                other => visitor.visit_some(other),
+            }
+        }
+
+        #[allow(clippy::cast_precision_loss)]
+        fn deserialize_f64<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value, Self::Error> {
+            match self {
+                Self::Float(f) => visitor.visit_f64(f),
+                Self::UInt(u) => visitor.visit_f64(u as f64),
+                Self::Int(i) => visitor.visit_f64(i as f64),
+                other => other.deserialize_any(visitor),
+            }
+        }
+
+        fn deserialize_enum<V: Visitor<'de>>(
+            self,
+            _name: &'static str,
+            _variants: &'static [&'static str],
+            visitor: V,
+        ) -> Result<V::Value, Self::Error> {
+            match self {
+                Self::Str(s) => visitor.visit_enum(UnitEnumAccess(s)),
+                Self::Object(mut entries) if entries.len() == 1 => {
+                    let (k, v) = entries.remove(0);
+                    visitor.visit_enum(ObjEnumAccess(k, v))
+                }
+                other => Err(JsonError(format!("expected enum, got {other:?}"))),
+            }
+        }
+
+        serde::forward_to_deserialize_any! {
+            bool i8 i16 i32 i64 i128 u8 u16 u32 u64 u128 f32 char str string
+            bytes byte_buf unit unit_struct newtype_struct seq tuple
+            tuple_struct map struct identifier ignored_any
+        }
+    }
+
+    fn from_json<T: de::DeserializeOwned>(input: &str) -> T {
+        let mut parser = JsonParser::new(input);
+        let value = parser.parse_value().expect("valid JSON");
+        parser.skip_ws();
+        assert_eq!(parser.pos, parser.bytes.len(), "trailing JSON bytes");
+        T::deserialize(value).expect("DTO deserialize")
+    }
+
+    #[test]
+    fn ci_queue_json_accepts_explicit_null_metrics_and_scalars() {
+        let json = r#"{
+            "queue_depth": null,
+            "concurrency": null,
+            "active_jobs": null,
+            "queued_jobs": null,
+            "recent_jobs": [{
+                "job": {
+                    "id": null,
+                    "repo_name": null,
+                    "ref_name": null,
+                    "commit_sha": null,
+                    "event_type": null,
+                    "queued_at": null
+                },
+                "status": {
+                    "state": null,
+                    "details": {
+                        "duration_secs": null,
+                        "exit_code": null,
+                        "skip_reason": null
+                    }
+                },
+                "metrics": {
+                    "quality_score": null,
+                    "letter_grade": null,
+                    "coverage_pct": null,
+                    "tests_passed": null,
+                    "tests_total": null,
+                    "clippy_warnings": null,
+                    "advisories_count": null,
+                    "benchmark_summary": null
+                },
+                "stages": [{
+                    "id": null,
+                    "name": null,
+                    "assigned_node": null,
+                    "threads": null,
+                    "status": null,
+                    "skip_reason": null
+                }],
+                "elapsed_secs": null,
+                "wait_secs": null,
+                "position": null,
+                "record": null
+            }]
+        }"#;
+
+        let dto: CiQueueDto = from_json(json);
+        assert_eq!(dto.queue_depth, 0);
+        assert_eq!(dto.concurrency, 0);
+        assert!(dto.active_jobs.is_empty());
+        assert!(dto.queued_jobs.is_empty());
+        assert_eq!(dto.recent_jobs.len(), 1);
+        let job = &dto.recent_jobs[0];
+        let metrics = job.metrics.as_ref().expect("metrics object");
+        assert!((metrics.coverage_pct - 0.0).abs() < f64::EPSILON);
+        assert_eq!(metrics.quality_score, 0);
+        assert_eq!(metrics.tests_passed, 0);
+        assert_eq!(metrics.tests_total, 0);
+        assert_eq!(metrics.clippy_warnings, 0);
+        assert_eq!(metrics.advisories_count, 0);
+        assert_eq!(job.status.details.duration_secs, 0);
+        assert_eq!(job.status.details.exit_code, 0);
+        assert_eq!(job.stages[0].threads, 0);
+        assert_eq!(job.elapsed_secs, 0);
+        assert_eq!(job.wait_secs, 0);
+        assert_eq!(job.position, 0);
+    }
+
+    #[test]
+    fn sibling_dtos_accept_explicit_nulls_and_null_true_defaults() {
+        let auth: AuthSessionDto = from_json(
+            r#"{
+                "authenticated": null,
+                "invite_bound": null,
+                "passkey_count": null,
+                "passkey_enrollment_required": null,
+                "anonymous_lockdown": null,
+                "bound_roles": null,
+                "bound_role_specs": null,
+                "catalog_role_specs": null,
+                "active_roles": null,
+                "leases": null,
+                "active_folios": null,
+                "active_policies": null
+            }"#,
+        );
+        assert!(!auth.authenticated);
+        assert_eq!(auth.passkey_count, 0);
+        assert!(auth.active_policies.is_empty());
+
+        let smartscape: SmartscapeDto = from_json(
+            r#"{
+                "nodes": [{
+                    "id": "svc-api",
+                    "label": null,
+                    "layer": null,
+                    "req_per_sec_bp": null,
+                    "request_rate_rps": null,
+                    "error_rate_bp": null,
+                    "error_rate_pct": null,
+                    "p95_ms": null,
+                    "p95_latency_ms": null,
+                    "healthy": null,
+                    "health_state": null
+                }],
+                "edges": [{
+                    "from_id": "svc-api",
+                    "to_id": "svc-db",
+                    "protocol": null,
+                    "call_rate_rps": null,
+                    "request_rate_rps": null,
+                    "error_rate_bp": null,
+                    "error_rate_pct": null,
+                    "p95_ms": null,
+                    "p95_latency_ms": null
+                }]
+            }"#,
+        );
+        assert!(smartscape.nodes[0].healthy);
+        assert!((smartscape.nodes[0].request_rate_rps - 0.0).abs() < f64::EPSILON);
+        assert_eq!(smartscape.edges[0].call_rate_rps, 0);
+
+        let problem: ProblemDto = from_json(
+            r#"{
+                "problem_id": "prob-1",
+                "title": "Latency spike",
+                "category": null,
+                "severity": null,
+                "burn_rate_bp": null,
+                "impacted_entity": null,
+                "root_cause_trace_id": null,
+                "active": null,
+                "status": null,
+                "causal_chain": null,
+                "confidence_score": null,
+                "root_cause_service": null,
+                "summary": null,
+                "affected_services": null
+            }"#,
+        );
+        assert!(problem.active);
+        assert!((problem.confidence_score - 0.0).abs() < f64::EPSILON);
+        assert!(problem.causal_chain.is_empty());
+        assert!(problem.affected_services.is_empty());
+
+        let branch: BranchDto = from_json(
+            r#"{
+                "ref": "feat/demo",
+                "base_ref": "main",
+                "fork_stage": null,
+                "pr_state": null,
+                "head_sha": null,
+                "live": null,
+                "push_count": null,
+                "updated_at_ms": null
+            }"#,
+        );
+        assert!(branch.live);
+        assert_eq!(branch.push_count, 0);
+        assert_eq!(branch.updated_at_ms, 0);
+
+        let ingress: IngressOverviewDto = from_json(
+            r#"{
+                "routes": [{
+                    "route_id": "r1",
+                    "path_prefix": "/api",
+                    "upstream_url": "http://node-a:8080",
+                    "service_name": null,
+                    "strip_prefix": null,
+                    "auth_required": null,
+                    "request_count": null,
+                    "request_rate_rps": null,
+                    "error_rate_pct": null,
+                    "p95_latency_ms": null
+                }],
+                "upstreams": [{
+                    "upstream_id": "u1",
+                    "target_url": "http://node-a:8080",
+                    "service_name": null,
+                    "health_state": null,
+                    "latency_ms": null,
+                    "success_rate_pct": null,
+                    "active_connections": null,
+                    "last_check_ms": null
+                }],
+                "tls_health": {
+                    "domain": "example.invalid",
+                    "certificate_issuer": "ca",
+                    "valid_until_epoch_ms": null,
+                    "days_remaining": null,
+                    "alpn_protocols": null,
+                    "ocsp_stapling": null,
+                    "mutual_tls": null
+                }
+            }"#,
+        );
+        assert!(!ingress.routes[0].strip_prefix);
+        assert!((ingress.routes[0].p95_latency_ms - 0.0).abs() < f64::EPSILON);
+        assert_eq!(ingress.upstreams[0].active_connections, 0);
+        assert!(ingress
+            .tls_health
+            .as_ref()
+            .unwrap()
+            .alpn_protocols
+            .is_empty());
+
+        let cd_run: CdRunDto = from_json(
+            r#"{
+                "run_id": "run-1",
+                "ecosystem": null,
+                "repo": null,
+                "ref_name": null,
+                "commit_sha": null,
+                "state": null,
+                "started_epoch_ms": null,
+                "steps": [{
+                    "step_id": "publish",
+                    "label": null,
+                    "state": null,
+                    "duration_ms": null
+                }]
+            }"#,
+        );
+        assert_eq!(cd_run.ecosystem, CdEcosystem::Cargo);
+        assert_eq!(cd_run.state, CdRunState::Pending);
+        assert_eq!(cd_run.steps[0].duration_ms, 0);
+
+        let mr: ModelRunnerStatusDto = from_json(
+            r#"{
+                "total_queue_depth": null,
+                "is_executing": null,
+                "estimated_wait_ms": null,
+                "mlock_used_bytes": null,
+                "memlock_ceiling_bytes": null,
+                "models": [{
+                    "model_id": "m1",
+                    "cluster": null,
+                    "is_alive": null,
+                    "n_ctx": null,
+                    "mlock_bytes": null,
+                    "memlock_ceiling_bytes": null,
+                    "queue_depth": null
+                }]
+            }"#,
+        );
+        assert_eq!(mr.total_queue_depth, 0);
+        assert!(!mr.is_executing);
+        assert!(!mr.models[0].is_alive);
+        assert_eq!(mr.models[0].queue_depth, 0);
+    }
+
+    #[test]
+    fn postcard_binary_format_unchanged_for_null_safe_helpers() {
+        #[derive(Debug, PartialEq, Serialize, Deserialize)]
+        struct Plain {
+            ratio: f64,
+            flag_true: bool,
+            items: Vec<u32>,
+        }
+
+        #[derive(Debug, PartialEq, Serialize, Deserialize)]
+        struct NullSafe {
+            #[serde(default, deserialize_with = "null_default")]
+            ratio: f64,
+            #[serde(default = "default_true", deserialize_with = "null_true")]
+            flag_true: bool,
+            #[serde(default, deserialize_with = "null_default")]
+            items: Vec<u32>,
+        }
+
+        for flag in [false, true] {
+            let plain = Plain {
+                ratio: 84.5,
+                flag_true: flag,
+                items: vec![1, 2, 3],
+            };
+            let null_safe = NullSafe {
+                ratio: 84.5,
+                flag_true: flag,
+                items: vec![1, 2, 3],
+            };
+            let plain_bytes = postcard::to_allocvec(&plain).expect("encode plain");
+            let safe_bytes = postcard::to_allocvec(&null_safe).expect("encode null_safe");
+            assert_eq!(plain_bytes, safe_bytes);
+            assert_eq!(
+                postcard::from_bytes::<NullSafe>(&plain_bytes).expect("decode plain as null_safe"),
+                null_safe
+            );
+            assert_eq!(
+                postcard::from_bytes::<Plain>(&safe_bytes).expect("decode null_safe as plain"),
+                plain
+            );
+        }
+
+        let queue = CiQueueDto {
+            queue_depth: 1,
+            concurrency: 2,
+            active_jobs: vec![],
+            queued_jobs: vec![],
+            recent_jobs: vec![CiQueueJobRecordDto {
+                metrics: Some(CiQueueMetricsDto {
+                    quality_score: 91,
+                    letter_grade: "A".into(),
+                    coverage_pct: 82.25,
+                    tests_passed: 42,
+                    tests_total: 42,
+                    clippy_warnings: 0,
+                    advisories_count: 0,
+                    benchmark_summary: "ok".into(),
+                }),
+                ..CiQueueJobRecordDto::default()
+            }],
+        };
+        let queue_bytes = postcard::to_allocvec(&queue).expect("encode queue");
+        assert_eq!(
+            postcard::from_bytes::<CiQueueDto>(&queue_bytes).expect("decode queue"),
+            queue
+        );
+
+        let node = SmartscapeNodeDto {
+            id: "svc-a".into(),
+            label: "API".into(),
+            layer: SmartscapeLayer::Service,
+            req_per_sec_bp: 1200,
+            request_rate_rps: 12.0,
+            error_rate_bp: 5,
+            error_rate_pct: 0.05,
+            p95_ms: 18,
+            p95_latency_ms: 18.0,
+            healthy: false,
+            health_state: String::new(),
+        };
+        let node_bytes = postcard::to_allocvec(&node).expect("encode node");
+        assert_eq!(
+            postcard::from_bytes::<SmartscapeNodeDto>(&node_bytes).expect("decode node"),
+            node
+        );
+
+        let problem = ProblemDto {
+            problem_id: "p1".into(),
+            title: "Degraded".into(),
+            active: false,
+            confidence_score: 0.75,
+            causal_chain: vec!["a".into(), "b".into()],
+            ..ProblemDto::default()
+        };
+        let prob_bytes = postcard::to_allocvec(&problem).expect("encode problem");
+        assert_eq!(
+            postcard::from_bytes::<ProblemDto>(&prob_bytes).expect("decode problem"),
+            problem
+        );
+
+        let auth = AuthSessionDto {
+            authenticated: true,
+            passkey_count: 1,
+            active_policies: vec!["ci:read".into()],
+            ..AuthSessionDto::default()
+        };
+        let auth_bytes = postcard::to_allocvec(&auth).expect("encode auth");
+        assert_eq!(
+            postcard::from_bytes::<AuthSessionDto>(&auth_bytes).expect("decode auth"),
+            auth
+        );
+
+        let ingress = IngressOverviewDto {
+            routes: vec![IngressRouteDto {
+                route_id: "r1".into(),
+                path_prefix: "/".into(),
+                upstream_url: "http://node-a:8080".into(),
+                service_name: "svc".into(),
+                strip_prefix: false,
+                auth_required: true,
+                request_count: 10,
+                request_rate_rps: 1.5,
+                error_rate_pct: 0.0,
+                p95_latency_ms: 4.2,
+            }],
+            upstreams: vec![IngressUpstreamDto {
+                upstream_id: "u1".into(),
+                target_url: "http://node-a:8080".into(),
+                service_name: "svc".into(),
+                health_state: "HEALTHY".into(),
+                latency_ms: 2.1,
+                success_rate_pct: 100.0,
+                active_connections: 3,
+                last_check_ms: 1_700_000_000_000,
+            }],
+            tls_health: Some(TlsHealthDto {
+                domain: "example.invalid".into(),
+                certificate_issuer: "ca".into(),
+                valid_until_epoch_ms: 1_800_000_000_000,
+                days_remaining: 90,
+                alpn_protocols: vec!["h2".into()],
+                ocsp_stapling: true,
+                mutual_tls: false,
+            }),
+        };
+        let ingress_bytes = postcard::to_allocvec(&ingress).expect("encode ingress");
+        assert_eq!(
+            postcard::from_bytes::<IngressOverviewDto>(&ingress_bytes).expect("decode ingress"),
+            ingress
+        );
+
+        let cd_run = CdRunDto {
+            run_id: "run-1".into(),
+            ecosystem: CdEcosystem::DotNet,
+            state: CdRunState::Running,
+            started_epoch_ms: 100,
+            steps: vec![CdStepDto {
+                step_id: "build".into(),
+                label: "Build".into(),
+                state: CdRunState::Succeeded,
+                duration_ms: 500,
+                ..CdStepDto::default()
+            }],
+            ..CdRunDto::default()
+        };
+        let cd_bytes = postcard::to_allocvec(&cd_run).expect("encode cd run");
+        assert_eq!(
+            postcard::from_bytes::<CdRunDto>(&cd_bytes).expect("decode cd run"),
+            cd_run
+        );
+
+        let mr = ModelRunnerStatusDto {
+            total_queue_depth: 2,
+            is_executing: true,
+            models: vec![ResidentModelStatusDto {
+                model_id: "m1".into(),
+                cluster: "a100".into(),
+                is_alive: true,
+                n_ctx: 64,
+                mlock_bytes: 1024,
+                memlock_ceiling_bytes: 4096,
+                queue_depth: 1,
+            }],
+            ..ModelRunnerStatusDto::default()
+        };
+        let mr_bytes = postcard::to_allocvec(&mr).expect("encode mr");
+        assert_eq!(
+            postcard::from_bytes::<ModelRunnerStatusDto>(&mr_bytes).expect("decode mr"),
+            mr
+        );
+
+        let vm = crate::ViewModel::default();
+        let event = crate::DataEvent::Snapshot(vm);
+        let frame = crate::encode(&event).expect("encode snapshot");
+        assert_eq!(crate::decode::<crate::DataEvent>(&frame), Ok(event));
     }
 }
