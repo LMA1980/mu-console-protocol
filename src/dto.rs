@@ -270,11 +270,48 @@ pub struct RepoSummaryDto {
 }
 
 /// `stations[]` entry of [`TopologyDto`].
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct StationDto {
     pub id: String,
-    #[serde(alias = "name")]
     pub label: String,
+}
+
+#[derive(Deserialize)]
+struct BinaryStationDto {
+    id: String,
+    label: String,
+}
+
+#[derive(Deserialize)]
+struct HumanStationDto {
+    #[serde(default, deserialize_with = "null_default")]
+    id: String,
+    #[serde(default)]
+    label: Option<String>,
+    #[serde(default)]
+    name: Option<String>,
+}
+
+impl<'de> Deserialize<'de> for StationDto {
+    fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        if d.is_human_readable() {
+            let h = HumanStationDto::deserialize(d)?;
+            Ok(Self {
+                id: h.id,
+                label: h
+                    .label
+                    .filter(|s| !s.is_empty())
+                    .or(h.name)
+                    .unwrap_or_default(),
+            })
+        } else {
+            let b = BinaryStationDto::deserialize(d)?;
+            Ok(Self {
+                id: b.id,
+                label: b.label,
+            })
+        }
+    }
 }
 
 /// `branches[]` entry of [`TopologyDto`] (non-default refs only).
@@ -636,29 +673,98 @@ pub struct LeaseExpiredDto {
 // ---------------------------------------------------------------- Registry DTOs (MuRegist)
 
 /// `GET /api/reg/v1/packages` (`MuRegist` package entry).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct PackageDto {
-    #[serde(default, deserialize_with = "null_default")]
     pub ecosystem: PackageEcosystem,
     pub name: String,
-    #[serde(default, deserialize_with = "null_default")]
     pub latest_version: String,
-    #[serde(default, deserialize_with = "null_default")]
     pub versions_count: u32,
-    #[serde(default, deserialize_with = "null_default")]
     pub sha256_prefix: String,
-    #[serde(default, deserialize_with = "null_default")]
     pub sha256: String,
-    #[serde(default, alias = "dependency_count", deserialize_with = "null_default")]
     pub deps_count: u32,
-    #[serde(default, deserialize_with = "null_default")]
     pub yanked: bool,
-    #[serde(default, deserialize_with = "null_default")]
     pub tainted: bool,
-    #[serde(default)]
     pub taint_reason: Option<String>,
-    #[serde(default, deserialize_with = "null_default")]
     pub versions: Vec<String>,
+}
+
+#[derive(Deserialize)]
+struct BinaryPackageDto {
+    ecosystem: PackageEcosystem,
+    name: String,
+    latest_version: String,
+    versions_count: u32,
+    sha256_prefix: String,
+    sha256: String,
+    deps_count: u32,
+    yanked: bool,
+    tainted: bool,
+    taint_reason: Option<String>,
+    versions: Vec<String>,
+}
+
+#[derive(Deserialize)]
+struct HumanPackageDto {
+    #[serde(default, deserialize_with = "null_default")]
+    ecosystem: PackageEcosystem,
+    #[serde(default, deserialize_with = "null_default")]
+    name: String,
+    #[serde(default, deserialize_with = "null_default")]
+    latest_version: String,
+    #[serde(default, deserialize_with = "null_default")]
+    versions_count: u32,
+    #[serde(default, deserialize_with = "null_default")]
+    sha256_prefix: String,
+    #[serde(default, deserialize_with = "null_default")]
+    sha256: String,
+    #[serde(default)]
+    deps_count: Option<u32>,
+    #[serde(default)]
+    dependency_count: Option<u32>,
+    #[serde(default, deserialize_with = "null_default")]
+    yanked: bool,
+    #[serde(default, deserialize_with = "null_default")]
+    tainted: bool,
+    #[serde(default)]
+    taint_reason: Option<String>,
+    #[serde(default, deserialize_with = "null_default")]
+    versions: Vec<String>,
+}
+
+impl<'de> Deserialize<'de> for PackageDto {
+    fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        if d.is_human_readable() {
+            let h = HumanPackageDto::deserialize(d)?;
+            Ok(Self {
+                ecosystem: h.ecosystem,
+                name: h.name,
+                latest_version: h.latest_version,
+                versions_count: h.versions_count,
+                sha256_prefix: h.sha256_prefix,
+                sha256: h.sha256,
+                deps_count: h.deps_count.or(h.dependency_count).unwrap_or(0),
+                yanked: h.yanked,
+                tainted: h.tainted,
+                taint_reason: h.taint_reason,
+                versions: h.versions,
+            })
+        } else {
+            let b = BinaryPackageDto::deserialize(d)?;
+            Ok(Self {
+                ecosystem: b.ecosystem,
+                name: b.name,
+                latest_version: b.latest_version,
+                versions_count: b.versions_count,
+                sha256_prefix: b.sha256_prefix,
+                sha256: b.sha256,
+                deps_count: b.deps_count,
+                yanked: b.yanked,
+                tainted: b.tainted,
+                taint_reason: b.taint_reason,
+                versions: b.versions,
+            })
+        }
+    }
 }
 
 impl PackageDto {
@@ -674,58 +780,238 @@ impl PackageDto {
 }
 
 /// `GET /api/reg/v1/canaries` (`MuRegist` canary bundle & taint entry).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct CanaryBundleDto {
     pub bundle_id: String,
-    #[serde(default, deserialize_with = "null_default")]
     pub owner: String,
-    #[serde(default, deserialize_with = "null_default")]
     pub repo: String,
-    #[serde(default, alias = "service_name", deserialize_with = "null_default")]
     pub service: String,
-    #[serde(default, alias = "binary_digest", deserialize_with = "null_default")]
     pub artifact_digest: String,
-    #[serde(default, alias = "status", deserialize_with = "null_default")]
     pub state: CanaryBundleState,
-    #[serde(default)]
     pub taint_reason: Option<String>,
-    #[serde(default, deserialize_with = "null_default")]
     pub deployment_id: String,
-    #[serde(default, deserialize_with = "null_default")]
     pub trace_id: String,
+}
+
+#[derive(Deserialize)]
+struct BinaryCanaryBundleDto {
+    bundle_id: String,
+    owner: String,
+    repo: String,
+    service: String,
+    artifact_digest: String,
+    state: CanaryBundleState,
+    taint_reason: Option<String>,
+    deployment_id: String,
+    trace_id: String,
+}
+
+#[derive(Deserialize)]
+struct HumanCanaryBundleDto {
+    #[serde(default, deserialize_with = "null_default")]
+    bundle_id: String,
+    #[serde(default, deserialize_with = "null_default")]
+    owner: String,
+    #[serde(default, deserialize_with = "null_default")]
+    repo: String,
+    #[serde(default)]
+    service: Option<String>,
+    #[serde(default)]
+    service_name: Option<String>,
+    #[serde(default)]
+    artifact_digest: Option<String>,
+    #[serde(default)]
+    binary_digest: Option<String>,
+    #[serde(default)]
+    state: Option<CanaryBundleState>,
+    #[serde(default)]
+    status: Option<CanaryBundleState>,
+    #[serde(default)]
+    taint_reason: Option<String>,
+    #[serde(default, deserialize_with = "null_default")]
+    deployment_id: String,
+    #[serde(default, deserialize_with = "null_default")]
+    trace_id: String,
+}
+
+impl<'de> Deserialize<'de> for CanaryBundleDto {
+    fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        if d.is_human_readable() {
+            let h = HumanCanaryBundleDto::deserialize(d)?;
+            Ok(Self {
+                bundle_id: h.bundle_id,
+                owner: h.owner,
+                repo: h.repo,
+                service: h
+                    .service
+                    .filter(|s| !s.is_empty())
+                    .or(h.service_name)
+                    .unwrap_or_default(),
+                artifact_digest: h
+                    .artifact_digest
+                    .filter(|s| !s.is_empty())
+                    .or(h.binary_digest)
+                    .unwrap_or_default(),
+                state: h.state.or(h.status).unwrap_or_default(),
+                taint_reason: h.taint_reason,
+                deployment_id: h.deployment_id,
+                trace_id: h.trace_id,
+            })
+        } else {
+            let b = BinaryCanaryBundleDto::deserialize(d)?;
+            Ok(Self {
+                bundle_id: b.bundle_id,
+                owner: b.owner,
+                repo: b.repo,
+                service: b.service,
+                artifact_digest: b.artifact_digest,
+                state: b.state,
+                taint_reason: b.taint_reason,
+                deployment_id: b.deployment_id,
+                trace_id: b.trace_id,
+            })
+        }
+    }
 }
 
 /// Tainted digest record included in `MuRegist` `/api/v1/canaries` envelope (`taints[]`).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct TaintedDigestDto {
     pub digest: String,
-    #[serde(default, alias = "service_name", deserialize_with = "null_default")]
     pub service: String,
-    #[serde(default, deserialize_with = "null_default")]
     pub reason: String,
-    #[serde(default, deserialize_with = "null_default")]
     pub trace_id: String,
 }
 
+#[derive(Deserialize)]
+struct BinaryTaintedDigestDto {
+    digest: String,
+    service: String,
+    reason: String,
+    trace_id: String,
+}
+
+#[derive(Deserialize)]
+struct HumanTaintedDigestDto {
+    #[serde(default, deserialize_with = "null_default")]
+    digest: String,
+    #[serde(default)]
+    service: Option<String>,
+    #[serde(default)]
+    service_name: Option<String>,
+    #[serde(default, deserialize_with = "null_default")]
+    reason: String,
+    #[serde(default, deserialize_with = "null_default")]
+    trace_id: String,
+}
+
+impl<'de> Deserialize<'de> for TaintedDigestDto {
+    fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        if d.is_human_readable() {
+            let h = HumanTaintedDigestDto::deserialize(d)?;
+            Ok(Self {
+                digest: h.digest,
+                service: h
+                    .service
+                    .filter(|s| !s.is_empty())
+                    .or(h.service_name)
+                    .unwrap_or_default(),
+                reason: h.reason,
+                trace_id: h.trace_id,
+            })
+        } else {
+            let b = BinaryTaintedDigestDto::deserialize(d)?;
+            Ok(Self {
+                digest: b.digest,
+                service: b.service,
+                reason: b.reason,
+                trace_id: b.trace_id,
+            })
+        }
+    }
+}
+
 /// `GET /api/reg/v1/cas/status` (`MuRegist` CAS storage health).
-#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize)]
 pub struct CasStatusDto {
-    #[serde(default, alias = "total_blobs", deserialize_with = "null_default")]
     pub blob_count: u64,
-    #[serde(default, alias = "total_bytes", deserialize_with = "null_default")]
     pub dedup_bytes: u64,
-    #[serde(default, deserialize_with = "null_default")]
     pub raw_bytes: u64,
-    #[serde(default, deserialize_with = "null_default")]
     pub dedup_savings_bytes: u64,
-    #[serde(default, alias = "dedup_ratio_bps", deserialize_with = "null_default")]
     pub dedup_ratio_bp: u32,
-    #[serde(default, deserialize_with = "null_default")]
     pub gc_watermark_pct: u32,
-    #[serde(default, deserialize_with = "null_default")]
     pub last_scrub_epoch_ms: u64,
-    #[serde(default, alias = "corrupted_blobs", deserialize_with = "null_default")]
     pub corrupt_blobs: u32,
+}
+
+#[derive(Deserialize)]
+struct BinaryCasStatusDto {
+    blob_count: u64,
+    dedup_bytes: u64,
+    raw_bytes: u64,
+    dedup_savings_bytes: u64,
+    dedup_ratio_bp: u32,
+    gc_watermark_pct: u32,
+    last_scrub_epoch_ms: u64,
+    corrupt_blobs: u32,
+}
+
+#[derive(Deserialize)]
+struct HumanCasStatusDto {
+    #[serde(default)]
+    blob_count: Option<u64>,
+    #[serde(default)]
+    total_blobs: Option<u64>,
+    #[serde(default)]
+    dedup_bytes: Option<u64>,
+    #[serde(default)]
+    total_bytes: Option<u64>,
+    #[serde(default, deserialize_with = "null_default")]
+    raw_bytes: u64,
+    #[serde(default, deserialize_with = "null_default")]
+    dedup_savings_bytes: u64,
+    #[serde(default)]
+    dedup_ratio_bp: Option<u32>,
+    #[serde(default)]
+    dedup_ratio_bps: Option<u32>,
+    #[serde(default, deserialize_with = "null_default")]
+    gc_watermark_pct: u32,
+    #[serde(default, deserialize_with = "null_default")]
+    last_scrub_epoch_ms: u64,
+    #[serde(default)]
+    corrupt_blobs: Option<u32>,
+    #[serde(default)]
+    corrupted_blobs: Option<u32>,
+}
+
+impl<'de> Deserialize<'de> for CasStatusDto {
+    fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        if d.is_human_readable() {
+            let h = HumanCasStatusDto::deserialize(d)?;
+            Ok(Self {
+                blob_count: h.blob_count.or(h.total_blobs).unwrap_or(0),
+                dedup_bytes: h.dedup_bytes.or(h.total_bytes).unwrap_or(0),
+                raw_bytes: h.raw_bytes,
+                dedup_savings_bytes: h.dedup_savings_bytes,
+                dedup_ratio_bp: h.dedup_ratio_bp.or(h.dedup_ratio_bps).unwrap_or(0),
+                gc_watermark_pct: h.gc_watermark_pct,
+                last_scrub_epoch_ms: h.last_scrub_epoch_ms,
+                corrupt_blobs: h.corrupt_blobs.or(h.corrupted_blobs).unwrap_or(0),
+            })
+        } else {
+            let b = BinaryCasStatusDto::deserialize(d)?;
+            Ok(Self {
+                blob_count: b.blob_count,
+                dedup_bytes: b.dedup_bytes,
+                raw_bytes: b.raw_bytes,
+                dedup_savings_bytes: b.dedup_savings_bytes,
+                dedup_ratio_bp: b.dedup_ratio_bp,
+                gc_watermark_pct: b.gc_watermark_pct,
+                last_scrub_epoch_ms: b.last_scrub_epoch_ms,
+                corrupt_blobs: b.corrupt_blobs,
+            })
+        }
+    }
 }
 
 impl CasStatusDto {
@@ -743,29 +1029,102 @@ impl CasStatusDto {
 // ---------------------------------------------------------------- Observe DTOs (MuObserve)
 
 /// Node entry of [`SmartscapeDto`].
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct SmartscapeNodeDto {
     pub id: String,
-    #[serde(default, alias = "name", deserialize_with = "null_default")]
     pub label: String,
-    #[serde(default, deserialize_with = "null_default")]
     pub layer: SmartscapeLayer,
-    #[serde(default, deserialize_with = "null_default")]
     pub req_per_sec_bp: u32,
-    #[serde(default, deserialize_with = "null_default")]
     pub request_rate_rps: f64,
-    #[serde(default, deserialize_with = "null_default")]
     pub error_rate_bp: u32,
-    #[serde(default, deserialize_with = "null_default")]
     pub error_rate_pct: f64,
-    #[serde(default, deserialize_with = "null_default")]
     pub p95_ms: u32,
-    #[serde(default, deserialize_with = "null_default")]
     pub p95_latency_ms: f64,
-    #[serde(default = "default_true", deserialize_with = "null_true")]
     pub healthy: bool,
-    #[serde(default, deserialize_with = "null_default")]
     pub health_state: String,
+}
+
+#[derive(Deserialize)]
+struct BinarySmartscapeNodeDto {
+    id: String,
+    label: String,
+    layer: SmartscapeLayer,
+    req_per_sec_bp: u32,
+    request_rate_rps: f64,
+    error_rate_bp: u32,
+    error_rate_pct: f64,
+    p95_ms: u32,
+    p95_latency_ms: f64,
+    healthy: bool,
+    health_state: String,
+}
+
+#[derive(Deserialize)]
+struct HumanSmartscapeNodeDto {
+    #[serde(default, deserialize_with = "null_default")]
+    id: String,
+    #[serde(default)]
+    label: Option<String>,
+    #[serde(default)]
+    name: Option<String>,
+    #[serde(default, deserialize_with = "null_default")]
+    layer: SmartscapeLayer,
+    #[serde(default, deserialize_with = "null_default")]
+    req_per_sec_bp: u32,
+    #[serde(default, deserialize_with = "null_default")]
+    request_rate_rps: f64,
+    #[serde(default, deserialize_with = "null_default")]
+    error_rate_bp: u32,
+    #[serde(default, deserialize_with = "null_default")]
+    error_rate_pct: f64,
+    #[serde(default, deserialize_with = "null_default")]
+    p95_ms: u32,
+    #[serde(default, deserialize_with = "null_default")]
+    p95_latency_ms: f64,
+    #[serde(default = "default_true", deserialize_with = "null_true")]
+    healthy: bool,
+    #[serde(default, deserialize_with = "null_default")]
+    health_state: String,
+}
+
+impl<'de> Deserialize<'de> for SmartscapeNodeDto {
+    fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        if d.is_human_readable() {
+            let h = HumanSmartscapeNodeDto::deserialize(d)?;
+            Ok(Self {
+                id: h.id,
+                label: h
+                    .label
+                    .filter(|s| !s.is_empty())
+                    .or(h.name)
+                    .unwrap_or_default(),
+                layer: h.layer,
+                req_per_sec_bp: h.req_per_sec_bp,
+                request_rate_rps: h.request_rate_rps,
+                error_rate_bp: h.error_rate_bp,
+                error_rate_pct: h.error_rate_pct,
+                p95_ms: h.p95_ms,
+                p95_latency_ms: h.p95_latency_ms,
+                healthy: h.healthy,
+                health_state: h.health_state,
+            })
+        } else {
+            let b = BinarySmartscapeNodeDto::deserialize(d)?;
+            Ok(Self {
+                id: b.id,
+                label: b.label,
+                layer: b.layer,
+                req_per_sec_bp: b.req_per_sec_bp,
+                request_rate_rps: b.request_rate_rps,
+                error_rate_bp: b.error_rate_bp,
+                error_rate_pct: b.error_rate_pct,
+                p95_ms: b.p95_ms,
+                p95_latency_ms: b.p95_latency_ms,
+                healthy: b.healthy,
+                health_state: b.health_state,
+            })
+        }
+    }
 }
 
 #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
@@ -829,26 +1188,102 @@ const fn default_true() -> bool {
 }
 
 /// Edge entry of [`SmartscapeDto`].
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct SmartscapeEdgeDto {
-    #[serde(alias = "source")]
     pub from_id: String,
-    #[serde(alias = "target")]
     pub to_id: String,
-    #[serde(default, alias = "relation", deserialize_with = "null_default")]
     pub protocol: String,
-    #[serde(default, deserialize_with = "null_default")]
     pub call_rate_rps: u32,
-    #[serde(default, deserialize_with = "null_default")]
     pub request_rate_rps: f64,
-    #[serde(default, deserialize_with = "null_default")]
     pub error_rate_bp: u32,
-    #[serde(default, deserialize_with = "null_default")]
     pub error_rate_pct: f64,
-    #[serde(default, deserialize_with = "null_default")]
     pub p95_ms: u32,
-    #[serde(default, deserialize_with = "null_default")]
     pub p95_latency_ms: f64,
+}
+
+#[derive(Deserialize)]
+struct BinarySmartscapeEdgeDto {
+    from_id: String,
+    to_id: String,
+    protocol: String,
+    call_rate_rps: u32,
+    request_rate_rps: f64,
+    error_rate_bp: u32,
+    error_rate_pct: f64,
+    p95_ms: u32,
+    p95_latency_ms: f64,
+}
+
+#[derive(Deserialize)]
+struct HumanSmartscapeEdgeDto {
+    #[serde(default)]
+    from_id: Option<String>,
+    #[serde(default)]
+    source: Option<String>,
+    #[serde(default)]
+    to_id: Option<String>,
+    #[serde(default)]
+    target: Option<String>,
+    #[serde(default)]
+    protocol: Option<String>,
+    #[serde(default)]
+    relation: Option<String>,
+    #[serde(default, deserialize_with = "null_default")]
+    call_rate_rps: u32,
+    #[serde(default, deserialize_with = "null_default")]
+    request_rate_rps: f64,
+    #[serde(default, deserialize_with = "null_default")]
+    error_rate_bp: u32,
+    #[serde(default, deserialize_with = "null_default")]
+    error_rate_pct: f64,
+    #[serde(default, deserialize_with = "null_default")]
+    p95_ms: u32,
+    #[serde(default, deserialize_with = "null_default")]
+    p95_latency_ms: f64,
+}
+
+impl<'de> Deserialize<'de> for SmartscapeEdgeDto {
+    fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        if d.is_human_readable() {
+            let h = HumanSmartscapeEdgeDto::deserialize(d)?;
+            Ok(Self {
+                from_id: h
+                    .from_id
+                    .filter(|s| !s.is_empty())
+                    .or(h.source)
+                    .unwrap_or_default(),
+                to_id: h
+                    .to_id
+                    .filter(|s| !s.is_empty())
+                    .or(h.target)
+                    .unwrap_or_default(),
+                protocol: h
+                    .protocol
+                    .filter(|s| !s.is_empty())
+                    .or(h.relation)
+                    .unwrap_or_default(),
+                call_rate_rps: h.call_rate_rps,
+                request_rate_rps: h.request_rate_rps,
+                error_rate_bp: h.error_rate_bp,
+                error_rate_pct: h.error_rate_pct,
+                p95_ms: h.p95_ms,
+                p95_latency_ms: h.p95_latency_ms,
+            })
+        } else {
+            let b = BinarySmartscapeEdgeDto::deserialize(d)?;
+            Ok(Self {
+                from_id: b.from_id,
+                to_id: b.to_id,
+                protocol: b.protocol,
+                call_rate_rps: b.call_rate_rps,
+                request_rate_rps: b.request_rate_rps,
+                error_rate_bp: b.error_rate_bp,
+                error_rate_pct: b.error_rate_pct,
+                p95_ms: b.p95_ms,
+                p95_latency_ms: b.p95_latency_ms,
+            })
+        }
+    }
 }
 
 impl SmartscapeEdgeDto {
@@ -1531,38 +1966,125 @@ impl RawMetricPointDto {
 }
 
 /// `GET /api/obs/v1/store/status`.
-#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Default, Serialize)]
 pub struct StoreStatusDto {
-    #[serde(default, deserialize_with = "null_default")]
     pub hot_duckdb_rows: u64,
-    #[serde(default, deserialize_with = "null_default")]
     pub hot_spans: u64,
-    #[serde(default, deserialize_with = "null_default")]
     pub hot_logs: u64,
-    #[serde(default, deserialize_with = "null_default")]
     pub hot_metric_points: u64,
-    #[serde(default, deserialize_with = "null_default")]
     pub hot_duckdb_bytes: u64,
-    #[serde(default, alias = "parquet_segments", deserialize_with = "null_default")]
     pub cold_parquet_partitions: u32,
-    #[serde(default, deserialize_with = "null_default")]
     pub cold_parquet_rows: u64,
-    #[serde(default, deserialize_with = "null_default")]
     pub cold_spans: u64,
-    #[serde(default, deserialize_with = "null_default")]
     pub cold_logs: u64,
-    #[serde(default, deserialize_with = "null_default")]
     pub cold_metric_points: u64,
-    #[serde(default, deserialize_with = "null_default")]
     pub cold_parquet_bytes: u64,
-    #[serde(default, deserialize_with = "null_default")]
     pub zstd_compression_bp: u32,
-    #[serde(default, deserialize_with = "null_default")]
     pub estimated_compression_ratio: f64,
-    #[serde(default, deserialize_with = "null_default")]
     pub retention_days: u32,
-    #[serde(default, deserialize_with = "null_default")]
     pub oldest_watermark_iso: String,
+}
+
+#[derive(Deserialize)]
+struct BinaryStoreStatusDto {
+    hot_duckdb_rows: u64,
+    hot_spans: u64,
+    hot_logs: u64,
+    hot_metric_points: u64,
+    hot_duckdb_bytes: u64,
+    cold_parquet_partitions: u32,
+    cold_parquet_rows: u64,
+    cold_spans: u64,
+    cold_logs: u64,
+    cold_metric_points: u64,
+    cold_parquet_bytes: u64,
+    zstd_compression_bp: u32,
+    estimated_compression_ratio: f64,
+    retention_days: u32,
+    oldest_watermark_iso: String,
+}
+
+#[derive(Deserialize)]
+struct HumanStoreStatusDto {
+    #[serde(default, deserialize_with = "null_default")]
+    hot_duckdb_rows: u64,
+    #[serde(default, deserialize_with = "null_default")]
+    hot_spans: u64,
+    #[serde(default, deserialize_with = "null_default")]
+    hot_logs: u64,
+    #[serde(default, deserialize_with = "null_default")]
+    hot_metric_points: u64,
+    #[serde(default, deserialize_with = "null_default")]
+    hot_duckdb_bytes: u64,
+    #[serde(default)]
+    cold_parquet_partitions: Option<u32>,
+    #[serde(default)]
+    parquet_segments: Option<u32>,
+    #[serde(default, deserialize_with = "null_default")]
+    cold_parquet_rows: u64,
+    #[serde(default, deserialize_with = "null_default")]
+    cold_spans: u64,
+    #[serde(default, deserialize_with = "null_default")]
+    cold_logs: u64,
+    #[serde(default, deserialize_with = "null_default")]
+    cold_metric_points: u64,
+    #[serde(default, deserialize_with = "null_default")]
+    cold_parquet_bytes: u64,
+    #[serde(default, deserialize_with = "null_default")]
+    zstd_compression_bp: u32,
+    #[serde(default, deserialize_with = "null_default")]
+    estimated_compression_ratio: f64,
+    #[serde(default, deserialize_with = "null_default")]
+    retention_days: u32,
+    #[serde(default, deserialize_with = "null_default")]
+    oldest_watermark_iso: String,
+}
+
+impl<'de> Deserialize<'de> for StoreStatusDto {
+    fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        if d.is_human_readable() {
+            let h = HumanStoreStatusDto::deserialize(d)?;
+            Ok(Self {
+                hot_duckdb_rows: h.hot_duckdb_rows,
+                hot_spans: h.hot_spans,
+                hot_logs: h.hot_logs,
+                hot_metric_points: h.hot_metric_points,
+                hot_duckdb_bytes: h.hot_duckdb_bytes,
+                cold_parquet_partitions: h
+                    .cold_parquet_partitions
+                    .or(h.parquet_segments)
+                    .unwrap_or(0),
+                cold_parquet_rows: h.cold_parquet_rows,
+                cold_spans: h.cold_spans,
+                cold_logs: h.cold_logs,
+                cold_metric_points: h.cold_metric_points,
+                cold_parquet_bytes: h.cold_parquet_bytes,
+                zstd_compression_bp: h.zstd_compression_bp,
+                estimated_compression_ratio: h.estimated_compression_ratio,
+                retention_days: h.retention_days,
+                oldest_watermark_iso: h.oldest_watermark_iso,
+            })
+        } else {
+            let b = BinaryStoreStatusDto::deserialize(d)?;
+            Ok(Self {
+                hot_duckdb_rows: b.hot_duckdb_rows,
+                hot_spans: b.hot_spans,
+                hot_logs: b.hot_logs,
+                hot_metric_points: b.hot_metric_points,
+                hot_duckdb_bytes: b.hot_duckdb_bytes,
+                cold_parquet_partitions: b.cold_parquet_partitions,
+                cold_parquet_rows: b.cold_parquet_rows,
+                cold_spans: b.cold_spans,
+                cold_logs: b.cold_logs,
+                cold_metric_points: b.cold_metric_points,
+                cold_parquet_bytes: b.cold_parquet_bytes,
+                zstd_compression_bp: b.zstd_compression_bp,
+                estimated_compression_ratio: b.estimated_compression_ratio,
+                retention_days: b.retention_days,
+                oldest_watermark_iso: b.oldest_watermark_iso,
+            })
+        }
+    }
 }
 
 impl StoreStatusDto {
@@ -1601,33 +2123,110 @@ impl StoreStatusDto {
 }
 
 /// `GET /api/cluster/nodes` entry (`ActionRunner-controller`).
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct ClusterNodeDto {
     pub node_id: String,
-    #[serde(default, alias = "online", deserialize_with = "null_default")]
     pub is_online: bool,
-    #[serde(default, deserialize_with = "null_default")]
     pub arch: String,
-    #[serde(default, deserialize_with = "null_default")]
     pub active_slots: u32,
-    #[serde(default, deserialize_with = "null_default")]
     pub max_slots: u32,
-    #[serde(default, deserialize_with = "null_default")]
     pub cpu_load_pct: f64,
-    #[serde(default, deserialize_with = "null_default")]
     pub ram_used_mb: u64,
-    #[serde(default, deserialize_with = "null_default")]
     pub ram_total_mb: u64,
-    #[serde(default, deserialize_with = "null_default")]
     pub btrfs_enabled: bool,
-    #[serde(default, deserialize_with = "null_default")]
     pub exclusive_locked: bool,
-    #[serde(default, deserialize_with = "null_default")]
     pub last_seen_secs_ago: u64,
-    #[serde(default, deserialize_with = "null_default")]
     pub tags: Vec<String>,
-    #[serde(default, deserialize_with = "null_default")]
     pub toolchains: Vec<String>,
+}
+
+#[derive(Deserialize)]
+struct BinaryClusterNodeDto {
+    node_id: String,
+    is_online: bool,
+    arch: String,
+    active_slots: u32,
+    max_slots: u32,
+    cpu_load_pct: f64,
+    ram_used_mb: u64,
+    ram_total_mb: u64,
+    btrfs_enabled: bool,
+    exclusive_locked: bool,
+    last_seen_secs_ago: u64,
+    tags: Vec<String>,
+    toolchains: Vec<String>,
+}
+
+#[derive(Deserialize)]
+struct HumanClusterNodeDto {
+    #[serde(default, deserialize_with = "null_default")]
+    node_id: String,
+    #[serde(default)]
+    is_online: Option<bool>,
+    #[serde(default)]
+    online: Option<bool>,
+    #[serde(default, deserialize_with = "null_default")]
+    arch: String,
+    #[serde(default, deserialize_with = "null_default")]
+    active_slots: u32,
+    #[serde(default, deserialize_with = "null_default")]
+    max_slots: u32,
+    #[serde(default, deserialize_with = "null_default")]
+    cpu_load_pct: f64,
+    #[serde(default, deserialize_with = "null_default")]
+    ram_used_mb: u64,
+    #[serde(default, deserialize_with = "null_default")]
+    ram_total_mb: u64,
+    #[serde(default, deserialize_with = "null_default")]
+    btrfs_enabled: bool,
+    #[serde(default, deserialize_with = "null_default")]
+    exclusive_locked: bool,
+    #[serde(default, deserialize_with = "null_default")]
+    last_seen_secs_ago: u64,
+    #[serde(default, deserialize_with = "null_default")]
+    tags: Vec<String>,
+    #[serde(default, deserialize_with = "null_default")]
+    toolchains: Vec<String>,
+}
+
+impl<'de> Deserialize<'de> for ClusterNodeDto {
+    fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        if d.is_human_readable() {
+            let h = HumanClusterNodeDto::deserialize(d)?;
+            Ok(Self {
+                node_id: h.node_id,
+                is_online: h.is_online.or(h.online).unwrap_or(false),
+                arch: h.arch,
+                active_slots: h.active_slots,
+                max_slots: h.max_slots,
+                cpu_load_pct: h.cpu_load_pct,
+                ram_used_mb: h.ram_used_mb,
+                ram_total_mb: h.ram_total_mb,
+                btrfs_enabled: h.btrfs_enabled,
+                exclusive_locked: h.exclusive_locked,
+                last_seen_secs_ago: h.last_seen_secs_ago,
+                tags: h.tags,
+                toolchains: h.toolchains,
+            })
+        } else {
+            let b = BinaryClusterNodeDto::deserialize(d)?;
+            Ok(Self {
+                node_id: b.node_id,
+                is_online: b.is_online,
+                arch: b.arch,
+                active_slots: b.active_slots,
+                max_slots: b.max_slots,
+                cpu_load_pct: b.cpu_load_pct,
+                ram_used_mb: b.ram_used_mb,
+                ram_total_mb: b.ram_total_mb,
+                btrfs_enabled: b.btrfs_enabled,
+                exclusive_locked: b.exclusive_locked,
+                last_seen_secs_ago: b.last_seen_secs_ago,
+                tags: b.tags,
+                toolchains: b.toolchains,
+            })
+        }
+    }
 }
 
 impl ClusterNodeDto {
@@ -3310,7 +3909,7 @@ pub mod paths {
 }
 
 #[cfg(test)]
-mod null_safe_tests {
+pub(crate) mod null_safe_tests {
     use super::*;
     use alloc::vec;
     use serde::de::{
@@ -3743,7 +4342,7 @@ mod null_safe_tests {
         }
     }
 
-    fn from_json<T: de::DeserializeOwned>(input: &str) -> T {
+    pub(crate) fn from_json<T: de::DeserializeOwned>(input: &str) -> T {
         let mut parser = JsonParser::new(input);
         let value = parser.parse_value().expect("valid JSON");
         parser.skip_ws();
@@ -4439,5 +5038,332 @@ mod null_safe_tests {
         let event = crate::DataEvent::Snapshot(vm);
         let frame = crate::encode(&event).expect("encode snapshot");
         assert_eq!(crate::decode::<crate::DataEvent>(&frame), Ok(event));
+    }
+
+    #[test]
+    fn remaining_nine_dtos_accept_dual_canonical_and_alias_keys() {
+        let station_both: StationDto =
+            from_json(r#"{ "id": "build", "label": "Build Stage", "name": "Legacy Name" }"#);
+        assert_eq!(station_both.id, "build");
+        assert_eq!(station_both.label, "Build Stage");
+        let station_alias: StationDto =
+            from_json(r#"{ "id": "lint", "label": "", "name": "Clippy" }"#);
+        assert_eq!(station_alias.label, "Clippy");
+
+        let pkg_both: PackageDto = from_json(
+            r#"{
+                "ecosystem": null,
+                "name": "mu-console-protocol",
+                "deps_count": 0,
+                "dependency_count": 5,
+                "versions": null
+            }"#,
+        );
+        assert_eq!(pkg_both.deps_count, 0);
+        assert!(pkg_both.versions.is_empty());
+        let pkg_alias: PackageDto = from_json(
+            r#"{
+                "name": "mu-console-data",
+                "deps_count": null,
+                "dependency_count": 4
+            }"#,
+        );
+        assert_eq!(pkg_alias.deps_count, 4);
+
+        let canary_both: CanaryBundleDto = from_json(
+            r#"{
+                "bundle_id": "b-1",
+                "service": "api",
+                "service_name": "api-alias",
+                "artifact_digest": "sha256:canon",
+                "binary_digest": "sha256:alias",
+                "state": "promoted",
+                "status": "tainted"
+            }"#,
+        );
+        assert_eq!(canary_both.service, "api");
+        assert_eq!(canary_both.artifact_digest, "sha256:canon");
+        assert_eq!(canary_both.state, CanaryBundleState::Promoted);
+        let canary_alias: CanaryBundleDto = from_json(
+            r#"{
+                "bundle_id": "b-2",
+                "service": "",
+                "service_name": "worker",
+                "artifact_digest": null,
+                "binary_digest": "sha256:fallback",
+                "state": null,
+                "status": "TAINTED"
+            }"#,
+        );
+        assert_eq!(canary_alias.service, "worker");
+        assert_eq!(canary_alias.artifact_digest, "sha256:fallback");
+        assert_eq!(canary_alias.state, CanaryBundleState::Tainted);
+
+        let taint_both: TaintedDigestDto = from_json(
+            r#"{ "digest": "sha256:bad", "service": "svc", "service_name": "svc-alias", "reason": null }"#,
+        );
+        assert_eq!(taint_both.service, "svc");
+        let taint_alias: TaintedDigestDto = from_json(
+            r#"{ "digest": "sha256:bad2", "service": null, "service_name": "svc-alias" }"#,
+        );
+        assert_eq!(taint_alias.service, "svc-alias");
+
+        let cas_both: CasStatusDto = from_json(
+            r#"{
+                "blob_count": 100,
+                "total_blobs": 200,
+                "dedup_bytes": 1024,
+                "total_bytes": 2048,
+                "dedup_ratio_bp": 0,
+                "dedup_ratio_bps": 450,
+                "corrupt_blobs": 0,
+                "corrupted_blobs": 3
+            }"#,
+        );
+        assert_eq!(cas_both.blob_count, 100);
+        assert_eq!(cas_both.dedup_bytes, 1024);
+        assert_eq!(cas_both.dedup_ratio_bp, 0);
+        assert_eq!(cas_both.corrupt_blobs, 0);
+        let cas_alias: CasStatusDto = from_json(
+            r#"{
+                "blob_count": null,
+                "total_blobs": 200,
+                "dedup_bytes": null,
+                "total_bytes": 2048,
+                "dedup_ratio_bp": null,
+                "dedup_ratio_bps": 450,
+                "corrupt_blobs": null,
+                "corrupted_blobs": 3
+            }"#,
+        );
+        assert_eq!(cas_alias.blob_count, 200);
+        assert_eq!(cas_alias.dedup_bytes, 2048);
+        assert_eq!(cas_alias.dedup_ratio_bp, 450);
+        assert_eq!(cas_alias.corrupt_blobs, 3);
+
+        let node_both: SmartscapeNodeDto = from_json(
+            r#"{
+                "id": "n-1",
+                "label": "Gateway",
+                "name": "Legacy",
+                "healthy": null
+            }"#,
+        );
+        assert_eq!(node_both.label, "Gateway");
+        assert!(node_both.healthy);
+        let node_omitted_healthy: SmartscapeNodeDto =
+            from_json(r#"{ "id": "n-2", "label": "", "name": "Worker" }"#);
+        assert_eq!(node_omitted_healthy.label, "Worker");
+        assert!(node_omitted_healthy.healthy);
+        let node_false_healthy: SmartscapeNodeDto =
+            from_json(r#"{ "id": "n-3", "healthy": false }"#);
+        assert!(!node_false_healthy.healthy);
+
+        let edge_both: SmartscapeEdgeDto = from_json(
+            r#"{
+                "from_id": "a",
+                "source": "x",
+                "to_id": "b",
+                "target": "y",
+                "protocol": "grpc",
+                "relation": "calls"
+            }"#,
+        );
+        assert_eq!(edge_both.from_id, "a");
+        assert_eq!(edge_both.to_id, "b");
+        assert_eq!(edge_both.protocol, "grpc");
+        let edge_alias: SmartscapeEdgeDto = from_json(
+            r#"{
+                "from_id": "",
+                "source": "x",
+                "to_id": null,
+                "target": "y",
+                "protocol": "",
+                "relation": "calls"
+            }"#,
+        );
+        assert_eq!(edge_alias.from_id, "x");
+        assert_eq!(edge_alias.to_id, "y");
+        assert_eq!(edge_alias.protocol, "calls");
+
+        let store_both: StoreStatusDto = from_json(
+            r#"{
+                "cold_parquet_partitions": 12,
+                "parquet_segments": 99
+            }"#,
+        );
+        assert_eq!(store_both.cold_parquet_partitions, 12);
+        let store_alias: StoreStatusDto = from_json(
+            r#"{
+                "cold_parquet_partitions": null,
+                "parquet_segments": 99
+            }"#,
+        );
+        assert_eq!(store_alias.cold_parquet_partitions, 99);
+
+        let cn_both: ClusterNodeDto =
+            from_json(r#"{ "node_id": "node-a", "is_online": false, "online": true }"#);
+        assert!(!cn_both.is_online);
+        let cn_alias: ClusterNodeDto =
+            from_json(r#"{ "node_id": "node-b", "is_online": null, "online": true }"#);
+        assert!(cn_alias.is_online);
+    }
+
+    #[test]
+    fn remaining_nine_dtos_preserve_postcard_binary_layout() {
+        let station = StationDto {
+            id: "test".into(),
+            label: "Tests".into(),
+        };
+        assert_eq!(
+            postcard::from_bytes::<StationDto>(&postcard::to_allocvec(&station).unwrap()).unwrap(),
+            station
+        );
+
+        let pkg = PackageDto {
+            ecosystem: PackageEcosystem::Cargo,
+            name: "demo".into(),
+            latest_version: "0.1.5".into(),
+            versions_count: 5,
+            sha256_prefix: "abcdef01".into(),
+            sha256: "abcdef0123456789".into(),
+            deps_count: 2,
+            yanked: false,
+            tainted: false,
+            taint_reason: None,
+            versions: vec!["0.1.4".into(), "0.1.5".into()],
+        };
+        assert_eq!(
+            postcard::from_bytes::<PackageDto>(&postcard::to_allocvec(&pkg).unwrap()).unwrap(),
+            pkg
+        );
+
+        let canary = CanaryBundleDto {
+            bundle_id: "cb-1".into(),
+            owner: "LMA1980".into(),
+            repo: "demo".into(),
+            service: "svc".into(),
+            artifact_digest: "sha256:abc".into(),
+            state: CanaryBundleState::Candidate,
+            taint_reason: Some("note".into()),
+            deployment_id: "dep-1".into(),
+            trace_id: "tr-1".into(),
+        };
+        assert_eq!(
+            postcard::from_bytes::<CanaryBundleDto>(&postcard::to_allocvec(&canary).unwrap())
+                .unwrap(),
+            canary
+        );
+
+        let taint = TaintedDigestDto {
+            digest: "sha256:dead".into(),
+            service: "svc".into(),
+            reason: "timeout".into(),
+            trace_id: "tr-2".into(),
+        };
+        assert_eq!(
+            postcard::from_bytes::<TaintedDigestDto>(&postcard::to_allocvec(&taint).unwrap())
+                .unwrap(),
+            taint
+        );
+
+        let cas = CasStatusDto {
+            blob_count: 372,
+            dedup_bytes: 1_000_000,
+            raw_bytes: 2_000_000,
+            dedup_savings_bytes: 1_000_000,
+            dedup_ratio_bp: 5_000,
+            gc_watermark_pct: 80,
+            last_scrub_epoch_ms: 1_700_000_000_000,
+            corrupt_blobs: 0,
+        };
+        assert_eq!(
+            postcard::from_bytes::<CasStatusDto>(&postcard::to_allocvec(&cas).unwrap()).unwrap(),
+            cas
+        );
+
+        let node = SmartscapeNodeDto {
+            id: "node-a".into(),
+            label: "API".into(),
+            layer: SmartscapeLayer::Service,
+            req_per_sec_bp: 250,
+            request_rate_rps: 2.5,
+            error_rate_bp: 10,
+            error_rate_pct: 0.1,
+            p95_ms: 14,
+            p95_latency_ms: 14.0,
+            healthy: true,
+            health_state: "healthy".into(),
+        };
+        assert_eq!(
+            postcard::from_bytes::<SmartscapeNodeDto>(&postcard::to_allocvec(&node).unwrap())
+                .unwrap(),
+            node
+        );
+
+        let edge = SmartscapeEdgeDto {
+            from_id: "gw".into(),
+            to_id: "api".into(),
+            protocol: "https".into(),
+            call_rate_rps: 42,
+            request_rate_rps: 42.0,
+            error_rate_bp: 0,
+            error_rate_pct: 0.0,
+            p95_ms: 8,
+            p95_latency_ms: 8.0,
+        };
+        assert_eq!(
+            postcard::from_bytes::<SmartscapeEdgeDto>(&postcard::to_allocvec(&edge).unwrap())
+                .unwrap(),
+            edge
+        );
+
+        let store = StoreStatusDto {
+            hot_duckdb_rows: 100,
+            cold_parquet_partitions: 7,
+            estimated_compression_ratio: 4.2,
+            retention_days: 30,
+            oldest_watermark_iso: "2026-11-24T00:00:00Z".into(),
+            ..StoreStatusDto::default()
+        };
+        assert_eq!(
+            postcard::from_bytes::<StoreStatusDto>(&postcard::to_allocvec(&store).unwrap())
+                .unwrap(),
+            store
+        );
+
+        let cn = ClusterNodeDto {
+            node_id: "worker-riscv64".into(),
+            is_online: true,
+            arch: "riscv64".into(),
+            active_slots: 1,
+            max_slots: 1,
+            cpu_load_pct: 25.5,
+            ram_used_mb: 1024,
+            ram_total_mb: 32768,
+            btrfs_enabled: true,
+            exclusive_locked: false,
+            last_seen_secs_ago: 3,
+            tags: vec!["riscv64".into()],
+            toolchains: vec!["stable".into()],
+        };
+        assert_eq!(
+            postcard::from_bytes::<ClusterNodeDto>(&postcard::to_allocvec(&cn).unwrap()).unwrap(),
+            cn
+        );
+
+        #[derive(Serialize)]
+        struct PlainStation<'a> {
+            id: &'a str,
+            label: &'a str,
+        }
+        assert_eq!(
+            postcard::to_allocvec(&station).unwrap(),
+            postcard::to_allocvec(&PlainStation {
+                id: &station.id,
+                label: &station.label,
+            })
+            .unwrap()
+        );
     }
 }
