@@ -927,30 +927,114 @@ impl SmartscapeDto {
 }
 
 /// Span entry of [`TraceDto`].
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct TraceSpanDto {
     pub span_id: String,
-    #[serde(default)]
     pub parent_span_id: Option<String>,
     pub service: String,
-    #[serde(default, alias = "span_name", deserialize_with = "null_default")]
     pub operation: String,
-    #[serde(default, deserialize_with = "null_default")]
     pub start_offset_us: u64,
-    #[serde(default, deserialize_with = "null_default")]
     pub duration_us: u64,
-    #[serde(default, deserialize_with = "null_default")]
     pub self_time_us: u64,
-    #[serde(default, alias = "is_critical_path", deserialize_with = "null_default")]
     pub critical_path: bool,
-    #[serde(default, deserialize_with = "null_default")]
     pub error: bool,
-    #[serde(default, deserialize_with = "null_default")]
     pub status: String,
-    #[serde(default, deserialize_with = "null_default")]
     pub status_code: String,
-    #[serde(default, alias = "node_id", deserialize_with = "null_default")]
     pub hardware_class: String,
+}
+
+#[derive(Deserialize)]
+struct BinaryTraceSpanDto {
+    span_id: String,
+    parent_span_id: Option<String>,
+    service: String,
+    operation: String,
+    start_offset_us: u64,
+    duration_us: u64,
+    self_time_us: u64,
+    critical_path: bool,
+    error: bool,
+    status: String,
+    status_code: String,
+    hardware_class: String,
+}
+
+#[derive(Deserialize, Default)]
+#[serde(default)]
+struct HumanTraceSpanDto {
+    #[serde(default, deserialize_with = "null_default")]
+    span_id: String,
+    parent_span_id: Option<String>,
+    service: Option<String>,
+    service_name: Option<String>,
+    operation: Option<String>,
+    span_name: Option<String>,
+    #[serde(default, deserialize_with = "null_default")]
+    start_offset_us: u64,
+    #[serde(default, deserialize_with = "null_default")]
+    duration_us: u64,
+    #[serde(default, deserialize_with = "null_default")]
+    self_time_us: u64,
+    critical_path: Option<bool>,
+    is_critical_path: Option<bool>,
+    #[serde(default, deserialize_with = "null_default")]
+    error: bool,
+    #[serde(default, deserialize_with = "null_default")]
+    status: String,
+    #[serde(default, deserialize_with = "null_default")]
+    status_code: String,
+    hardware_class: Option<String>,
+    node_id: Option<String>,
+}
+
+impl<'de> Deserialize<'de> for TraceSpanDto {
+    fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        if d.is_human_readable() {
+            let h = HumanTraceSpanDto::deserialize(d)?;
+            Ok(Self {
+                span_id: h.span_id,
+                parent_span_id: h.parent_span_id,
+                service: h
+                    .service
+                    .filter(|s| !s.is_empty())
+                    .or(h.service_name)
+                    .unwrap_or_default(),
+                operation: h
+                    .operation
+                    .filter(|s| !s.is_empty())
+                    .or(h.span_name)
+                    .unwrap_or_default(),
+                start_offset_us: h.start_offset_us,
+                duration_us: h.duration_us,
+                self_time_us: h.self_time_us,
+                critical_path: h.critical_path.or(h.is_critical_path).unwrap_or(false),
+                error: h.error,
+                status: h.status,
+                status_code: h.status_code,
+                hardware_class: h
+                    .hardware_class
+                    .filter(|s| !s.is_empty())
+                    .or(h.node_id)
+                    .unwrap_or_default(),
+            })
+        } else {
+            let b = BinaryTraceSpanDto::deserialize(d)?;
+            Ok(Self {
+                span_id: b.span_id,
+                parent_span_id: b.parent_span_id,
+                service: b.service,
+                operation: b.operation,
+                start_offset_us: b.start_offset_us,
+                duration_us: b.duration_us,
+                self_time_us: b.self_time_us,
+                critical_path: b.critical_path,
+                error: b.error,
+                status: b.status,
+                status_code: b.status_code,
+                hardware_class: b.hardware_class,
+            })
+        }
+    }
 }
 
 impl TraceSpanDto {
@@ -963,31 +1047,109 @@ impl TraceSpanDto {
 }
 
 /// `GET /api/obs/v1/traces` and `GET /api/obs/v1/traces/{trace_id}`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct TraceDto {
     pub trace_id: String,
     pub root_service: String,
     pub root_operation: String,
-    #[serde(default, deserialize_with = "null_default")]
     pub domain: String,
-    #[serde(default, deserialize_with = "null_default")]
     pub duration_ms: u32,
-    #[serde(default, deserialize_with = "null_default")]
     pub duration_us: u64,
-    #[serde(default, deserialize_with = "null_default")]
     pub error: bool,
-    #[serde(default, deserialize_with = "null_default")]
     pub error_count: u32,
-    #[serde(default, deserialize_with = "null_default")]
     pub status: String,
-    #[serde(default, deserialize_with = "null_default")]
     pub slow_p99: bool,
-    #[serde(default, alias = "start_epoch_ms", deserialize_with = "null_default")]
     pub started_epoch_ms: u64,
-    #[serde(default, deserialize_with = "null_default")]
     pub spans: Vec<TraceSpanDto>,
-    #[serde(default, deserialize_with = "null_default")]
     pub correlated_logs: Vec<OtelLogDto>,
+}
+
+#[derive(Deserialize)]
+struct BinaryTraceDto {
+    trace_id: String,
+    root_service: String,
+    root_operation: String,
+    domain: String,
+    duration_ms: u32,
+    duration_us: u64,
+    error: bool,
+    error_count: u32,
+    status: String,
+    slow_p99: bool,
+    started_epoch_ms: u64,
+    spans: Vec<TraceSpanDto>,
+    correlated_logs: Vec<OtelLogDto>,
+}
+
+#[derive(Deserialize, Default)]
+#[serde(default)]
+struct HumanTraceDto {
+    #[serde(default, deserialize_with = "null_default")]
+    trace_id: String,
+    #[serde(default, deserialize_with = "null_default")]
+    root_service: String,
+    #[serde(default, deserialize_with = "null_default")]
+    root_operation: String,
+    #[serde(default, deserialize_with = "null_default")]
+    domain: String,
+    #[serde(default, deserialize_with = "null_default")]
+    duration_ms: u32,
+    #[serde(default, deserialize_with = "null_default")]
+    duration_us: u64,
+    #[serde(default, deserialize_with = "null_default")]
+    error: bool,
+    #[serde(default, deserialize_with = "null_default")]
+    error_count: u32,
+    #[serde(default, deserialize_with = "null_default")]
+    status: String,
+    #[serde(default, deserialize_with = "null_default")]
+    slow_p99: bool,
+    started_epoch_ms: Option<u64>,
+    start_epoch_ms: Option<u64>,
+    #[serde(default, deserialize_with = "null_default")]
+    spans: Vec<TraceSpanDto>,
+    #[serde(default, deserialize_with = "null_default")]
+    correlated_logs: Vec<OtelLogDto>,
+}
+
+impl<'de> Deserialize<'de> for TraceDto {
+    fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        if d.is_human_readable() {
+            let h = HumanTraceDto::deserialize(d)?;
+            Ok(Self {
+                trace_id: h.trace_id,
+                root_service: h.root_service,
+                root_operation: h.root_operation,
+                domain: h.domain,
+                duration_ms: h.duration_ms,
+                duration_us: h.duration_us,
+                error: h.error,
+                error_count: h.error_count,
+                status: h.status,
+                slow_p99: h.slow_p99,
+                started_epoch_ms: h.started_epoch_ms.or(h.start_epoch_ms).unwrap_or(0),
+                spans: h.spans,
+                correlated_logs: h.correlated_logs,
+            })
+        } else {
+            let b = BinaryTraceDto::deserialize(d)?;
+            Ok(Self {
+                trace_id: b.trace_id,
+                root_service: b.root_service,
+                root_operation: b.root_operation,
+                domain: b.domain,
+                duration_ms: b.duration_ms,
+                duration_us: b.duration_us,
+                error: b.error,
+                error_count: b.error_count,
+                status: b.status,
+                slow_p99: b.slow_p99,
+                started_epoch_ms: b.started_epoch_ms,
+                spans: b.spans,
+                correlated_logs: b.correlated_logs,
+            })
+        }
+    }
 }
 
 impl TraceDto {
@@ -1061,19 +1223,80 @@ impl ProblemDto {
 }
 
 /// `GET /api/obs/v1/logs`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct OtelLogDto {
-    #[serde(default, deserialize_with = "null_default")]
     pub timestamp_ms: u64,
-    #[serde(default, alias = "severity_text", deserialize_with = "null_default")]
     pub severity: LogSeverity,
     pub service: String,
-    #[serde(default)]
     pub span_id: Option<String>,
-    #[serde(default, deserialize_with = "null_default")]
     pub trace_id: String,
-    #[serde(default, alias = "body", deserialize_with = "null_default")]
     pub message: String,
+}
+
+#[derive(Deserialize)]
+struct BinaryOtelLogDto {
+    timestamp_ms: u64,
+    severity: LogSeverity,
+    service: String,
+    span_id: Option<String>,
+    trace_id: String,
+    message: String,
+}
+
+#[derive(Deserialize, Default)]
+#[serde(default)]
+struct HumanOtelLogDto {
+    timestamp_ms: Option<u64>,
+    timestamp_unix_nano: Option<i64>,
+    timestamp_ns: Option<i64>,
+    severity: Option<LogSeverity>,
+    severity_text: Option<LogSeverity>,
+    service: Option<String>,
+    service_name: Option<String>,
+    span_id: Option<String>,
+    #[serde(default, deserialize_with = "null_default")]
+    trace_id: String,
+    message: Option<String>,
+    body: Option<String>,
+}
+
+impl<'de> Deserialize<'de> for OtelLogDto {
+    fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        if d.is_human_readable() {
+            let h = HumanOtelLogDto::deserialize(d)?;
+            Ok(Self {
+                timestamp_ms: h.timestamp_ms.unwrap_or_else(|| {
+                    h.timestamp_unix_nano
+                        .or(h.timestamp_ns)
+                        .and_then(|ns| u64::try_from(ns.max(0)).ok())
+                        .map_or(0, |ns| ns / 1_000_000)
+                }),
+                severity: h.severity.or(h.severity_text).unwrap_or_default(),
+                service: h
+                    .service
+                    .filter(|s| !s.is_empty())
+                    .or(h.service_name)
+                    .unwrap_or_default(),
+                span_id: h.span_id,
+                trace_id: h.trace_id,
+                message: h
+                    .message
+                    .filter(|s| !s.is_empty())
+                    .or(h.body)
+                    .unwrap_or_default(),
+            })
+        } else {
+            let b = BinaryOtelLogDto::deserialize(d)?;
+            Ok(Self {
+                timestamp_ms: b.timestamp_ms,
+                severity: b.severity,
+                service: b.service,
+                span_id: b.span_id,
+                trace_id: b.trace_id,
+                message: b.message,
+            })
+        }
+    }
 }
 
 /// `GET /api/obs/v1/metrics/timeseries`.
@@ -3973,6 +4196,244 @@ mod null_safe_tests {
             postcard::from_bytes::<ModelRunnerStatusDto>(&mr_bytes).expect("decode mr"),
             mr
         );
+
+        let vm = crate::ViewModel::default();
+        let event = crate::DataEvent::Snapshot(vm);
+        let frame = crate::encode(&event).expect("encode snapshot");
+        assert_eq!(crate::decode::<crate::DataEvent>(&frame), Ok(event));
+    }
+
+    #[test]
+    fn trace_and_log_dtos_accept_dual_canonical_and_alias_keys() {
+        let trace: TraceDto = from_json(
+            r#"{
+                "trace_id": "tr-dual-1",
+                "root_service": "api-gw",
+                "root_operation": "GET /api/obs/v1/traces",
+                "domain": null,
+                "duration_ms": 42,
+                "duration_us": 42000,
+                "error": null,
+                "error_count": 0,
+                "status": "ok",
+                "slow_p99": false,
+                "started_epoch_ms": 1700000000123,
+                "start_epoch_ms": 1700000000000,
+                "spans": [
+                    {
+                        "span_id": "sp-1",
+                        "parent_span_id": null,
+                        "service": "api-gw",
+                        "service_name": "api-gw-alias",
+                        "operation": "GET /api",
+                        "span_name": "legacy-op",
+                        "start_offset_us": 0,
+                        "duration_us": 42000,
+                        "self_time_us": 12000,
+                        "critical_path": true,
+                        "is_critical_path": false,
+                        "error": false,
+                        "status": "ok",
+                        "status_code": "OK",
+                        "hardware_class": "x86_64",
+                        "node_id": "node-a"
+                    },
+                    {
+                        "span_id": "sp-2",
+                        "parent_span_id": "sp-1",
+                        "service": "",
+                        "service_name": "worker-svc",
+                        "operation": null,
+                        "span_name": "run_stage",
+                        "start_offset_us": 1000,
+                        "duration_us": 30000,
+                        "self_time_us": 30000,
+                        "critical_path": null,
+                        "is_critical_path": true,
+                        "error": null,
+                        "status": null,
+                        "status_code": null,
+                        "hardware_class": "",
+                        "node_id": "worker-riscv64"
+                    }
+                ],
+                "correlated_logs": [
+                    {
+                        "timestamp_unix_nano": 1700000000456789000,
+                        "severity_text": "warn",
+                        "service": "api-gw",
+                        "service_name": "api-gw-alias",
+                        "span_id": "sp-1",
+                        "trace_id": "tr-dual-1",
+                        "body": "slow downstream call"
+                    },
+                    {
+                        "timestamp_ns": 1700000000789000000,
+                        "severity": "error",
+                        "severity_text": "info",
+                        "service": "",
+                        "service_name": "worker-svc",
+                        "span_id": "sp-2",
+                        "trace_id": "tr-dual-1",
+                        "message": "primary msg",
+                        "body": "alias body"
+                    }
+                ]
+            }"#,
+        );
+
+        assert_eq!(trace.trace_id, "tr-dual-1");
+        assert_eq!(trace.started_epoch_ms, 1_700_000_000_123);
+        assert_eq!(trace.spans.len(), 2);
+
+        let sp1 = &trace.spans[0];
+        assert_eq!(sp1.service, "api-gw");
+        assert_eq!(sp1.operation, "GET /api");
+        assert!(sp1.critical_path);
+        assert_eq!(sp1.hardware_class, "x86_64");
+
+        let sp2 = &trace.spans[1];
+        assert_eq!(sp2.service, "worker-svc");
+        assert_eq!(sp2.operation, "run_stage");
+        assert!(sp2.critical_path);
+        assert_eq!(sp2.hardware_class, "worker-riscv64");
+
+        assert_eq!(trace.correlated_logs.len(), 2);
+        let l1 = &trace.correlated_logs[0];
+        assert_eq!(l1.timestamp_ms, 1_700_000_000_456);
+        assert_eq!(l1.severity, LogSeverity::Warn);
+        assert_eq!(l1.service, "api-gw");
+        assert_eq!(l1.message, "slow downstream call");
+
+        let l2 = &trace.correlated_logs[1];
+        assert_eq!(l2.timestamp_ms, 1_700_000_000_789);
+        assert_eq!(l2.severity, LogSeverity::Error);
+        assert_eq!(l2.service, "worker-svc");
+        assert_eq!(l2.message, "primary msg");
+
+        let trace_alias_ts: TraceDto = from_json(
+            r#"{
+                "trace_id": "tr-alias-ts",
+                "root_service": "svc",
+                "root_operation": "op",
+                "start_epoch_ms": 1700000009999
+            }"#,
+        );
+        assert_eq!(trace_alias_ts.started_epoch_ms, 1_700_000_009_999);
+
+        let log_direct_ts: OtelLogDto = from_json(
+            r#"{
+                "timestamp_ms": 1700000001111,
+                "timestamp_unix_nano": 1700000009999000000,
+                "severity": "info",
+                "service": "obs",
+                "message": "direct"
+            }"#,
+        );
+        assert_eq!(log_direct_ts.timestamp_ms, 1_700_000_001_111);
+        assert_eq!(log_direct_ts.message, "direct");
+
+        // Negative nanosecond fallback clamps cleanly to 0 without underflow.
+        let log_neg_ts: OtelLogDto = from_json(
+            r#"{
+                "timestamp_unix_nano": -500,
+                "service_name": "obs"
+            }"#,
+        );
+        assert_eq!(log_neg_ts.timestamp_ms, 0);
+        assert_eq!(log_neg_ts.service, "obs");
+    }
+
+    #[test]
+    fn trace_and_log_dtos_preserve_postcard_binary_layout() {
+        let span = TraceSpanDto {
+            span_id: "sp-1".into(),
+            parent_span_id: Some("sp-0".into()),
+            service: "svc-a".into(),
+            operation: "GET /health".into(),
+            start_offset_us: 100,
+            duration_us: 2500,
+            self_time_us: 900,
+            critical_path: true,
+            error: false,
+            status: "ok".into(),
+            status_code: "OK".into(),
+            hardware_class: "rvv-256".into(),
+        };
+        let log = OtelLogDto {
+            timestamp_ms: 1_700_000_000_456,
+            severity: LogSeverity::Warn,
+            service: "svc-a".into(),
+            span_id: Some("sp-1".into()),
+            trace_id: "tr-1".into(),
+            message: "retry attempt 1".into(),
+        };
+        let trace = TraceDto {
+            trace_id: "tr-1".into(),
+            root_service: "svc-a".into(),
+            root_operation: "GET /health".into(),
+            domain: "api".into(),
+            duration_ms: 3,
+            duration_us: 2500,
+            error: false,
+            error_count: 0,
+            status: "ok".into(),
+            slow_p99: false,
+            started_epoch_ms: 1_700_000_000_123,
+            spans: vec![span.clone()],
+            correlated_logs: vec![log.clone()],
+        };
+
+        let span_bytes = postcard::to_allocvec(&span).expect("encode span");
+        assert_eq!(
+            postcard::from_bytes::<TraceSpanDto>(&span_bytes).expect("decode span"),
+            span
+        );
+
+        let log_bytes = postcard::to_allocvec(&log).expect("encode log");
+        assert_eq!(
+            postcard::from_bytes::<OtelLogDto>(&log_bytes).expect("decode log"),
+            log
+        );
+
+        let trace_bytes = postcard::to_allocvec(&trace).expect("encode trace");
+        assert_eq!(
+            postcard::from_bytes::<TraceDto>(&trace_bytes).expect("decode trace"),
+            trace
+        );
+
+        // Verify byte-for-byte identity with plain positional struct encoding.
+        #[derive(Serialize)]
+        struct PlainSpan<'a> {
+            span_id: &'a str,
+            parent_span_id: Option<&'a str>,
+            service: &'a str,
+            operation: &'a str,
+            start_offset_us: u64,
+            duration_us: u64,
+            self_time_us: u64,
+            critical_path: bool,
+            error: bool,
+            status: &'a str,
+            status_code: &'a str,
+            hardware_class: &'a str,
+        }
+        let plain_span_bytes = postcard::to_allocvec(&PlainSpan {
+            span_id: &span.span_id,
+            parent_span_id: span.parent_span_id.as_deref(),
+            service: &span.service,
+            operation: &span.operation,
+            start_offset_us: span.start_offset_us,
+            duration_us: span.duration_us,
+            self_time_us: span.self_time_us,
+            critical_path: span.critical_path,
+            error: span.error,
+            status: &span.status,
+            status_code: &span.status_code,
+            hardware_class: &span.hardware_class,
+        })
+        .expect("encode plain span");
+        assert_eq!(span_bytes, plain_span_bytes);
 
         let vm = crate::ViewModel::default();
         let event = crate::DataEvent::Snapshot(vm);
