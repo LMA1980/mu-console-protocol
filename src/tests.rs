@@ -339,6 +339,10 @@ fn gen_view(r: &mut Rng) -> ViewModel {
             })),
         },
         ci_jobs: Vec::new(),
+        ci_queue_stats: CiQueueStats::default(),
+        live_paused: false,
+        last_synced_epoch_ms: 0,
+        metrics_window: "1h".into(),
         subsystem_health,
         cd_runs: if r.coin() {
             alloc::vec![CdRunDto {
@@ -754,6 +758,7 @@ fn queue_item_view_unwrapping_ansi_log_sanitization_and_paths() {
                 commit_sha: "5cec90567890".into(),
                 event_type: "push".into(),
                 queued_at: "2026-11-07T12:00:00Z".into(),
+                sender: String::new(),
             },
             status: CiQueueStageStatusDto {
                 state: "Running".into(),
@@ -765,12 +770,20 @@ fn queue_item_view_unwrapping_ansi_log_sanitization_and_paths() {
                 name: "Verify Rust Formatting".into(),
                 assigned_node: Some("worker-riscv64".into()),
                 threads: 6,
+                tags: Vec::new(),
+                toolchain: None,
+                depends_on: Vec::new(),
+                exclusive: false,
                 skip_reason: None,
                 status: CiQueueStageStatusDto {
                     state: "Completed".into(),
                     details: CiQueueStageDetailsDto {
                         duration_secs: 4,
                         exit_code: 0,
+                        pid: None,
+                        node_id: None,
+                        error: None,
+                        reason: None,
                         skip_reason: None,
                     },
                 },
@@ -817,7 +830,86 @@ fn queue_item_view_unwrapping_ansi_log_sanitization_and_paths() {
         paths::job_obs_log_id("job-1794054805-5cec9056"),
         "/api/obs/v1/jobs/job-1794054805-5cec9056/log"
     );
-    assert_eq!(DEFAULT_MAX_JOB_LOG_LINES, 2_000);
+    assert_eq!(DEFAULT_MAX_JOB_LOG_LINES, 10_000);
+}
+
+#[test]
+fn job_id_seq_suffix_is_preserved_and_route_roundtrips_string_job_ids() {
+    let base = dto::parse_job_id_str("job-1792858126-9ca1c51a");
+    let seq2 = dto::parse_job_id_str("job-1792858126-9ca1c51a-2");
+    let seq3 = dto::parse_job_id_str("job-1792858126-9ca1c51a-3");
+    assert_ne!(base, seq2);
+    assert_ne!(seq2, seq3);
+    assert_ne!(base, seq3);
+    assert_eq!(format_job_id(base), "9ca1c5");
+    assert_eq!(format_job_id(seq2), "9ca1c5-2");
+    assert_eq!(format_job_id(seq3), "9ca1c5-3");
+    assert_eq!(format_job_id(29_612_437_286_333_911), "62add7");
+    assert_eq!(format_job_id(104), "104");
+
+    let r = Route::try_from_hash("#/ci/logs?job=job-1792858126-9ca1c51a-2").expect("route");
+    assert_eq!(r.job, Some(seq2));
+    assert_eq!(r.job_str.as_deref(), Some("job-1792858126-9ca1c51a-2"));
+    assert_eq!(r.to_hash(), "#/ci/logs?job=job-1792858126-9ca1c51a-2");
+
+    let numeric = Route::try_from_hash("#/ci/logs?job=42").expect("numeric route");
+    assert_eq!(numeric.job, Some(42));
+    assert_eq!(numeric.job_str, None);
+    assert_eq!(numeric.to_hash(), "#/ci/logs?job=42");
+}
+
+#[test]
+fn ansi_styled_log_lines_extract_semantic_tones_without_html() {
+    let raw = "\x1b[32mPASS ok\x1b[0m\n[1;33mwarning: unused\x1b[0m\n\x1b[38;2;240;40;40mboom\x1b[0m\n\x1b[36m<span>safe</span>\x1b[0m\n";
+    let styled = format_ansi_log_styled_lines(raw, 10, true);
+    assert_eq!(styled.len(), 4);
+    assert_eq!(styled[0].tone, LogTone::Success);
+    assert_eq!(styled[1].tone, LogTone::Warn);
+    assert!(!styled[1].text.contains("[1;33m"));
+    assert_eq!(styled[2].tone, LogTone::Error);
+    assert_eq!(styled[3].tone, LogTone::Info);
+    assert!(!styled[3].text.contains('\x1b'));
+}
+
+#[test]
+fn stage_wave_assignment_and_new_paths() {
+    let mut stages = alloc::vec![
+        CiJobStage {
+            id: "fmt".into(),
+            ..CiJobStage::default()
+        },
+        CiJobStage {
+            id: "clippy".into(),
+            depends_on: alloc::vec!["fmt".into()],
+            ..CiJobStage::default()
+        },
+        CiJobStage {
+            id: "test".into(),
+            depends_on: alloc::vec!["clippy".into()],
+            ..CiJobStage::default()
+        },
+    ];
+    assign_stage_waves(&mut stages);
+    assert_eq!(stages[0].wave, 0);
+    assert_eq!(stages[1].wave, 1);
+    assert_eq!(stages[2].wave, 2);
+    assert_eq!(
+        dto::paths::job_cancel_id("job-1792858126-9ca1c51a-2"),
+        "/api/jobs/job-1792858126-9ca1c51a-2/cancel"
+    );
+    assert_eq!(
+        dto::paths::obs_metrics_window("24h"),
+        "/api/obs/v1/metrics/timeseries?window=24h"
+    );
+    assert_eq!(
+        dto::paths::obs_metrics_window("bogus"),
+        "/api/obs/v1/metrics/timeseries?window=1h"
+    );
+    assert_eq!(CiQueueFilter::ALL.len(), 6);
+    assert_eq!(
+        CiQueueFilter::from_slug("skipped"),
+        Some(CiQueueFilter::Skipped)
+    );
 }
 
 #[test]

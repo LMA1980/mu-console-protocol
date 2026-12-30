@@ -59,8 +59,9 @@ where
 }
 
 /// Convert an `ActionRunner-controller` job identifier (e.g.
-/// `"job-1793563200-44444444"` or `"1234"`) into a deterministic `u64` that
-/// preserves chronological ordering across jobs on the same branch.
+/// `"job-1793563200-44444444"`, `"job-1793563200-44444444-2"`, or `"1234"`)
+/// into a deterministic `u64` that preserves chronological ordering and `-{seq}`
+/// uniqueness across jobs created in the same second on the same commit.
 #[must_use]
 pub fn parse_job_id_str(s: &str) -> u64 {
     if let Ok(n) = s.parse::<u64>() {
@@ -79,8 +80,19 @@ pub fn parse_job_id_str(s: &str) -> u64 {
             .take(6)
             .collect();
         let low = u64::from_str_radix(&hex_prefix, 16).unwrap_or(0);
-        if ts > 0 || low > 0 {
-            return (ts << 24) | (low & 0x00FF_FFFF);
+        let seq_part = parts.next();
+        let has_extra = parts.next().is_some();
+        if !has_extra && (ts > 0 || low > 0) && ts < (1u64 << 31) {
+            match seq_part {
+                None => return (ts << 24) | (low & 0x00FF_FFFF),
+                Some(seq_s) => {
+                    if let Ok(seq) = seq_s.parse::<u64>() {
+                        if seq > 0 && seq < 512 {
+                            return (seq << 55) | (ts << 24) | (low & 0x00FF_FFFF);
+                        }
+                    }
+                }
+            }
         }
     }
     // Fallback deterministic FNV-1a 64-bit hash.
@@ -95,13 +107,19 @@ pub fn parse_job_id_str(s: &str) -> u64 {
 /// Format a `u64` job identifier for display.
 ///
 /// Small integer job identifiers (e.g. `100`, `1234` in fixture scenarios)
-/// format as decimal strings, whereas packed `job-{ts}-{sha}` identifiers
-/// produced by [`parse_job_id_str`] format as their 6-character hexadecimal
-/// commit SHA prefix (e.g. `"97ed67"`).
+/// format as decimal strings, whereas packed `job-{ts}-{sha}[-{seq}]`
+/// identifiers produced by [`parse_job_id_str`] format as their 6-character
+/// hexadecimal commit SHA prefix (plus optional `-{seq}` suffix).
 #[must_use]
 pub fn format_job_id(job_id: u64) -> String {
-    if (job_id >> 24) >= 1_000_000_000 {
-        format!("{:06x}", job_id & 0x00FF_FFFF)
+    let ts = (job_id >> 24) & 0x7FFF_FFFF;
+    let seq = job_id >> 55;
+    if ts >= 1_000_000_000 {
+        if seq > 0 {
+            format!("{:06x}-{seq}", job_id & 0x00FF_FFFF)
+        } else {
+            format!("{:06x}", job_id & 0x00FF_FFFF)
+        }
     } else {
         format!("{job_id}")
     }
@@ -261,6 +279,18 @@ pub struct RepoSummaryDto {
     /// Structured sparkline history returned by `ActionRunner-controller`.
     #[serde(default, deserialize_with = "null_default")]
     pub history: Vec<SummaryHistoryDto>,
+    #[serde(default)]
+    pub letter_grade: Option<String>,
+    #[serde(default)]
+    pub bench_summary: Option<String>,
+    #[serde(default, deserialize_with = "null_default")]
+    pub tests_passed: u32,
+    #[serde(default, deserialize_with = "null_default")]
+    pub tests_total: u32,
+    #[serde(default, deserialize_with = "null_default")]
+    pub clippy_warnings: u32,
+    #[serde(default, deserialize_with = "null_default")]
+    pub advisories_count: u32,
     /// Submodules returned by `/api/repos/{owner}/{repo}/summary`.
     #[serde(default, deserialize_with = "null_default")]
     pub submodules: Vec<SubmoduleDto>,
@@ -2252,6 +2282,8 @@ pub struct CiQueueJobSpecDto {
     pub event_type: String,
     #[serde(default, deserialize_with = "null_default")]
     pub queued_at: String,
+    #[serde(default, deserialize_with = "null_default")]
+    pub sender: String,
 }
 
 /// `metrics` nested object inside [`CiQueueJobRecordDto`] (`GET /api/queue`).
@@ -2283,6 +2315,14 @@ pub struct CiQueueStageDetailsDto {
     #[serde(default, deserialize_with = "null_default")]
     pub exit_code: i32,
     #[serde(default)]
+    pub pid: Option<u32>,
+    #[serde(default)]
+    pub node_id: Option<String>,
+    #[serde(default)]
+    pub error: Option<String>,
+    #[serde(default)]
+    pub reason: Option<String>,
+    #[serde(default)]
     pub skip_reason: Option<SkipReason>,
 }
 
@@ -2306,6 +2346,14 @@ pub struct CiQueueStageDto {
     pub assigned_node: Option<String>,
     #[serde(default, deserialize_with = "null_default")]
     pub threads: u32,
+    #[serde(default, deserialize_with = "null_default")]
+    pub tags: Vec<String>,
+    #[serde(default)]
+    pub toolchain: Option<String>,
+    #[serde(default, deserialize_with = "null_default")]
+    pub depends_on: Vec<String>,
+    #[serde(default, deserialize_with = "null_default")]
+    pub exclusive: bool,
     #[serde(default, deserialize_with = "null_default")]
     pub status: CiQueueStageStatusDto,
     #[serde(default)]
@@ -2379,6 +2427,25 @@ impl CiQueueJobRecordDto {
     }
 }
 
+/// `stats` aggregate block inside [`CiQueueDto`] (`GET /api/queue`).
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct CiQueueStatsDto {
+    #[serde(default, deserialize_with = "null_default")]
+    pub total_jobs: u32,
+    #[serde(default, deserialize_with = "null_default")]
+    pub running_jobs: u32,
+    #[serde(default, deserialize_with = "null_default")]
+    pub queued_jobs: u32,
+    #[serde(default, deserialize_with = "null_default")]
+    pub completed_jobs: u32,
+    #[serde(default, deserialize_with = "null_default")]
+    pub failed_jobs: u32,
+    #[serde(default, deserialize_with = "null_default")]
+    pub skipped_jobs: u32,
+    #[serde(default, deserialize_with = "null_default")]
+    pub superseded_jobs: u32,
+}
+
 /// `GET /api/queue` response (`ActionRunner-controller`).
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 pub struct CiQueueDto {
@@ -2387,11 +2454,26 @@ pub struct CiQueueDto {
     #[serde(default, deserialize_with = "null_default")]
     pub concurrency: u32,
     #[serde(default, deserialize_with = "null_default")]
+    pub stats: CiQueueStatsDto,
+    #[serde(default, deserialize_with = "null_default")]
     pub active_jobs: Vec<CiQueueJobRecordDto>,
     #[serde(default, deserialize_with = "null_default")]
     pub queued_jobs: Vec<CiQueueJobRecordDto>,
     #[serde(default, deserialize_with = "null_default")]
     pub recent_jobs: Vec<CiQueueJobRecordDto>,
+}
+
+/// `GET /api/sandboxes` response (`mu-ci-controller`).
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct CiSandboxesResponseDto {
+    #[serde(default, deserialize_with = "null_default")]
+    pub sandboxes: Vec<crate::view::SandboxProfileSummary>,
+    #[serde(default, deserialize_with = "null_default")]
+    pub total_profiles: u32,
+    #[serde(default, deserialize_with = "null_default")]
+    pub online_nodes: u32,
+    #[serde(default, deserialize_with = "null_default")]
+    pub controller_max_pids: u32,
 }
 
 /// Policy granting unredacted diagnostic reads across all subsystems (`SubsystemId::System`).
@@ -3581,6 +3663,8 @@ pub mod paths {
     pub const REPOS: &str = "/api/repos";
     /// Cluster fabric worker nodes (`ActionRunner-controller`).
     pub const CLUSTER_NODES: &str = "/api/cluster/nodes";
+    /// Declarative `MuIsolation` sandbox profiles (`mu-ci-controller`).
+    pub const CI_SANDBOXES: &str = "/api/sandboxes";
     /// Cluster-wide CI job queue & recent execution records (`ActionRunner-controller`).
     pub const CI_QUEUE: &str = "/api/queue";
     /// Active CD deployment leases.
@@ -3887,6 +3971,23 @@ pub mod paths {
     #[must_use]
     pub fn job_resume_id(job_id: &str) -> String {
         format!("/api/jobs/{job_id}/resume")
+    }
+
+    /// `/api/jobs/{job_id}/cancel` (`POST` on `mu-ci-controller`).
+    #[must_use]
+    pub fn job_cancel_id(job_id: &str) -> String {
+        format!("/api/jobs/{}/cancel", percent_encode_query(job_id))
+    }
+
+    /// `/api/obs/v1/metrics/timeseries?window={5m|1h|24h}`.
+    #[must_use]
+    pub fn obs_metrics_window(window: &str) -> String {
+        let w = match window.trim() {
+            "5m" => "5m",
+            "24h" => "24h",
+            _ => "1h",
+        };
+        format!("{OBS_METRICS}?window={w}")
     }
 
     /// `/api/jobs/{job_id}` (`GET` structured job detail & per-stage statuses).
@@ -4650,6 +4751,7 @@ pub(crate) mod null_safe_tests {
         let queue = CiQueueDto {
             queue_depth: 1,
             concurrency: 2,
+            stats: CiQueueStatsDto::default(),
             active_jobs: vec![],
             queued_jobs: vec![],
             recent_jobs: vec![CiQueueJobRecordDto {

@@ -573,6 +573,73 @@ pub struct SubmoduleId {
     pub path: String,
 }
 
+/// Status filter tabs on `CI > Queue & Logs`.
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default, Serialize, Deserialize,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum CiQueueFilter {
+    #[default]
+    All,
+    Running,
+    Queued,
+    Passing,
+    Failed,
+    Skipped,
+}
+
+impl CiQueueFilter {
+    /// All filter variants in display order.
+    pub const ALL: [Self; 6] = [
+        Self::All,
+        Self::Running,
+        Self::Queued,
+        Self::Passing,
+        Self::Failed,
+        Self::Skipped,
+    ];
+
+    /// Short URL/control slug.
+    #[must_use]
+    pub const fn slug(self) -> &'static str {
+        match self {
+            Self::All => "all",
+            Self::Running => "running",
+            Self::Queued => "queued",
+            Self::Passing => "passing",
+            Self::Failed => "failed",
+            Self::Skipped => "skipped",
+        }
+    }
+
+    /// Human-readable tab label.
+    #[must_use]
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::All => "All",
+            Self::Running => "Running",
+            Self::Queued => "Queued",
+            Self::Passing => "Passing",
+            Self::Failed => "Failed",
+            Self::Skipped => "Skipped",
+        }
+    }
+
+    /// Parse from a slug (case-insensitive).
+    #[must_use]
+    pub fn from_slug(s: &str) -> Option<Self> {
+        match s.trim().to_ascii_lowercase().as_str() {
+            "all" => Some(Self::All),
+            "running" | "active" => Some(Self::Running),
+            "queued" | "pending" => Some(Self::Queued),
+            "passing" | "passed" | "completed" => Some(Self::Passing),
+            "failed" | "failing" => Some(Self::Failed),
+            "skipped" | "superseded" | "cancelled" => Some(Self::Skipped),
+            _ => None,
+        }
+    }
+}
+
 /// Hash route: `#/{area}/{subview}?repo={owner}/{repo}&trace={trace_id}&filter={pill}`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Route {
@@ -583,6 +650,8 @@ pub struct Route {
     pub submodule: Option<SubmoduleId>,
     pub branch: Option<String>,
     pub job: Option<u64>,
+    #[serde(default)]
+    pub job_str: Option<String>,
     #[serde(default)]
     pub trace_id: Option<String>,
     #[serde(default)]
@@ -598,6 +667,7 @@ impl Default for Route {
             submodule: None,
             branch: None,
             job: None,
+            job_str: None,
             trace_id: None,
             filter: None,
         }
@@ -658,7 +728,11 @@ impl Route {
             ));
             sep = '&';
         }
-        if let Some(job) = self.job {
+        if let Some(job_str) = self.job_str.as_deref().filter(|s| !s.is_empty()) {
+            out.push(sep);
+            out.push_str(&format!("job={}", percent_encode_hash_query_value(job_str)));
+            sep = '&';
+        } else if let Some(job) = self.job {
             out.push(sep);
             out.push_str(&format!("job={job}"));
             sep = '&';
@@ -721,7 +795,15 @@ impl Route {
                         route.submodule = Some(SubmoduleId { path: v });
                     }
                     "branch" if !v.is_empty() => route.branch = Some(v),
-                    "job" => route.job = v.parse::<u64>().ok(),
+                    "job" if !v.is_empty() => {
+                        if let Ok(n) = v.parse::<u64>() {
+                            route.job = Some(n);
+                            route.job_str = None;
+                        } else {
+                            route.job = Some(crate::dto::parse_job_id_str(&v));
+                            route.job_str = Some(v);
+                        }
+                    }
                     "trace" if !v.is_empty() => route.trace_id = Some(v),
                     "filter" if !v.is_empty() => route.filter = Some(v),
                     _ => {}
@@ -1219,6 +1301,22 @@ pub enum UiCommand {
     /// Resume an interrupted/failed CI job (`POST /api/jobs/{id}/resume`, preserving completed stages).
     ResumeJob {
         job_id: u64,
+    },
+    /// Cancel a queued or running CI job (`POST /api/jobs/{id}/cancel`).
+    CancelJob {
+        job_id: u64,
+        #[serde(default)]
+        reason: Option<String>,
+    },
+    /// Pause or resume live periodic polling and SSE-driven UI refreshes.
+    SetLivePaused {
+        paused: bool,
+    },
+    /// Trigger an immediate refresh of the currently subscribed view.
+    RefreshActive,
+    /// Select the `OBS > Metrics` query time window (`"5m"`, `"1h"`, or `"24h"`).
+    SetMetricsWindow {
+        window: String,
     },
     /// Select a CI job in `CI > Queue & Logs` and fetch its detail/log (`GET /api/jobs/{id}` and `/api/jobs/{id}/log`).
     SelectJob {
