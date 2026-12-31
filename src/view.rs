@@ -496,27 +496,227 @@ pub fn format_log_for_auth(raw: &str, auth: &AuthState, subsystem_policy: &str) 
 }
 
 /// Default maximum number of sanitized build log lines retained per CI job.
-pub const DEFAULT_MAX_JOB_LOG_LINES: usize = 2_000;
+pub const DEFAULT_MAX_JOB_LOG_LINES: usize = 10_000;
 
-/// Strip ANSI CSI escape codes (`\x1b[...m`) from a raw build log, apply
-/// [`format_public_or_unredacted_log`] to every non-empty line, and return the
-/// last `max_lines` lines.
+/// Semantic color tone extracted from ANSI SGR codes (never raw HTML).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LogTone {
+    #[default]
+    Default,
+    Info,
+    Success,
+    Warn,
+    Error,
+    Muted,
+    Accent,
+}
+
+impl LogTone {
+    /// CSS modifier class for HTML rendering.
+    #[must_use]
+    pub const fn css_class(self) -> &'static str {
+        match self {
+            Self::Default => "mu-log-tone-default",
+            Self::Info => "mu-log-tone-info",
+            Self::Success => "mu-log-tone-success",
+            Self::Warn => "mu-log-tone-warn",
+            Self::Error => "mu-log-tone-error",
+            Self::Muted => "mu-log-tone-muted",
+            Self::Accent => "mu-log-tone-accent",
+        }
+    }
+}
+
+/// Sanitized build log line paired with its extracted semantic ANSI [`LogTone`].
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct StyledLogLine {
+    pub text: String,
+    #[serde(default)]
+    pub tone: LogTone,
+}
+
+fn sgr_code_to_tone(params: &str, current: LogTone) -> LogTone {
+    let mut nums = params
+        .split(';')
+        .filter(|s| !s.is_empty())
+        .filter_map(|s| s.parse::<u16>().ok());
+    let mut next = current;
+    let mut any = false;
+    while let Some(code) = nums.next() {
+        any = true;
+        match code {
+            0 => next = LogTone::Default,
+            2 | 30 | 90 => next = LogTone::Muted,
+            31 | 91 => next = LogTone::Error,
+            32 | 92 => next = LogTone::Success,
+            33 | 93 => next = LogTone::Warn,
+            34 | 94 | 36 | 96 => next = LogTone::Info,
+            35 | 95 => next = LogTone::Accent,
+            39 => next = LogTone::Default,
+            38 => match nums.next() {
+                Some(5) => {
+                    if let Some(n) = nums.next() {
+                        next = match n {
+                            0 | 8 | 232..=248 => LogTone::Muted,
+                            1 | 9 | 124 | 160 | 196..=198 | 203 => LogTone::Error,
+                            2 | 10 | 28..=49 | 70..=85 | 112..=121 => LogTone::Success,
+                            3 | 11 | 136 | 172 | 178..=180 | 208..=229 => LogTone::Warn,
+                            4 | 6 | 12 | 14 | 25..=27 | 63..=69 | 111 | 123 => LogTone::Info,
+                            5 | 13 | 125..=177 | 199..=207 => LogTone::Accent,
+                            _ => LogTone::Default,
+                        };
+                    }
+                }
+                Some(2) => {
+                    let r = nums.next().unwrap_or(0);
+                    let g = nums.next().unwrap_or(0);
+                    let b = nums.next().unwrap_or(0);
+                    if r > g.saturating_add(40) && r > b.saturating_add(40) {
+                        next = LogTone::Error;
+                    } else if g > r.saturating_add(30) && g > b.saturating_add(30) {
+                        next = LogTone::Success;
+                    } else if r > 150 && g > 120 && b < 110 {
+                        next = LogTone::Warn;
+                    } else if b > r.saturating_add(30) || (g > 120 && b > 120) {
+                        next = LogTone::Info;
+                    } else if r > 140 && b > 140 {
+                        next = LogTone::Accent;
+                    } else if r.max(g).max(b) < 120 {
+                        next = LogTone::Muted;
+                    }
+                }
+                _ => {}
+            },
+            _ => {}
+        }
+    }
+    if !any {
+        LogTone::Default
+    } else {
+        next
+    }
+}
+
+fn is_bare_sgr_sequence(params: &str) -> bool {
+    if params.is_empty() || params.len() > 24 {
+        return false;
+    }
+    if !params.bytes().all(|b| b.is_ascii_digit() || b == b';') {
+        return false;
+    }
+    params.split(';').all(|part| {
+        matches!(
+            part.parse::<u16>().ok(),
+            Some(0..=9 | 22..=29 | 30..=39 | 40..=49 | 90..=97 | 100..=107 | 232..=255)
+        )
+    })
+}
+
+fn tone_priority(tone: LogTone) -> u8 {
+    match tone {
+        LogTone::Error => 5,
+        LogTone::Warn => 4,
+        LogTone::Success => 3,
+        LogTone::Accent => 2,
+        LogTone::Info => 1,
+        LogTone::Muted => 0,
+        LogTone::Default => 0,
+    }
+}
+
+fn infer_log_tone(text: &str, sgr_tone: LogTone) -> LogTone {
+    if sgr_tone != LogTone::Default {
+        return sgr_tone;
+    }
+    let lower = text.to_ascii_lowercase();
+    if lower.contains("error[")
+        || lower.starts_with("error:")
+        || lower.contains("failed")
+        || lower.contains("panicked")
+    {
+        LogTone::Error
+    } else if lower.starts_with("warning:") || lower.contains("[warn]") || lower.contains("warn ") {
+        LogTone::Warn
+    } else if lower.starts_with("test result: ok")
+        || lower.contains("passed")
+        || lower.contains("finished")
+    {
+        LogTone::Success
+    } else {
+        LogTone::Default
+    }
+}
+
+/// Parse ANSI SGR escape sequences (`\x1b[...m` and bare `[1m`/`[33m` forms)
+/// into semantic [`LogTone`] values while stripping all escape/control bytes
+/// and applying [`format_public_or_unredacted_log`] to every non-empty line.
+/// Returns the last `max_lines` entries.
 #[must_use]
-pub fn format_ansi_log_lines(raw: &str, max_lines: usize, unredacted: bool) -> Vec<String> {
+pub fn format_ansi_log_styled_lines(
+    raw: &str,
+    max_lines: usize,
+    unredacted: bool,
+) -> Vec<StyledLogLine> {
     let mut lines = Vec::new();
+    let mut active_tone = LogTone::Default;
     for raw_line in raw.lines() {
         let mut stripped = String::with_capacity(raw_line.len());
+        let mut line_tone = active_tone;
         let mut chars = raw_line.chars().peekable();
         while let Some(ch) = chars.next() {
             if ch == '\x1b' {
                 if chars.peek() == Some(&'[') {
                     let _ = chars.next();
+                    let mut params = String::new();
+                    let mut final_byte = '\0';
                     while let Some(&c) = chars.peek() {
                         let _ = chars.next();
                         if ('@'..='~').contains(&c) {
+                            final_byte = c;
                             break;
                         }
+                        if params.len() < 32 {
+                            params.push(c);
+                        }
                     }
+                    if final_byte == 'm' {
+                        active_tone = sgr_code_to_tone(&params, active_tone);
+                        if active_tone != LogTone::Default
+                            && (line_tone == LogTone::Default
+                                || tone_priority(active_tone) > tone_priority(line_tone))
+                        {
+                            line_tone = active_tone;
+                        }
+                    }
+                }
+            } else if ch == '[' {
+                let look = chars.clone();
+                let mut params = String::new();
+                let mut matched_sgr = false;
+                for c in look {
+                    if c == 'm' {
+                        matched_sgr = is_bare_sgr_sequence(&params);
+                        break;
+                    }
+                    if !(c.is_ascii_digit() || c == ';') || params.len() >= 24 {
+                        break;
+                    }
+                    params.push(c);
+                }
+                if matched_sgr {
+                    for _ in 0..=params.len() {
+                        let _ = chars.next();
+                    }
+                    active_tone = sgr_code_to_tone(&params, active_tone);
+                    if active_tone != LogTone::Default
+                        && (line_tone == LogTone::Default
+                            || tone_priority(active_tone) > tone_priority(line_tone))
+                    {
+                        line_tone = active_tone;
+                    }
+                } else {
+                    stripped.push(ch);
                 }
             } else if !ch.is_control() || ch == '\t' {
                 stripped.push(ch);
@@ -524,7 +724,9 @@ pub fn format_ansi_log_lines(raw: &str, max_lines: usize, unredacted: bool) -> V
         }
         let trimmed = stripped.trim();
         if !trimmed.is_empty() {
-            lines.push(format_public_or_unredacted_log(trimmed, unredacted));
+            let text = format_public_or_unredacted_log(trimmed, unredacted);
+            let tone = infer_log_tone(&text, line_tone);
+            lines.push(StyledLogLine { text, tone });
         }
     }
     if lines.len() > max_lines {
@@ -532,6 +734,17 @@ pub fn format_ansi_log_lines(raw: &str, max_lines: usize, unredacted: bool) -> V
         lines.drain(0..drop_n);
     }
     lines
+}
+
+/// Strip ANSI CSI escape codes (`\x1b[...m`) from a raw build log, apply
+/// [`format_public_or_unredacted_log`] to every non-empty line, and return the
+/// last `max_lines` lines.
+#[must_use]
+pub fn format_ansi_log_lines(raw: &str, max_lines: usize, unredacted: bool) -> Vec<String> {
+    format_ansi_log_styled_lines(raw, max_lines, unredacted)
+        .into_iter()
+        .map(|l| l.text)
+        .collect()
 }
 
 /// Strip ANSI CSI escape codes (`\x1b[...m`) from a raw build log, apply
@@ -680,6 +893,21 @@ pub struct RepoScore {
     pub submodules: Vec<SubmoduleRef>,
     pub parents: Vec<ParentRef>,
     pub cd: Option<CdScore>,
+    /// Historical quality scores (oldest first) populated from `RepoSummaryDto::history`.
+    #[serde(default)]
+    pub history_scores: Vec<u32>,
+    #[serde(default)]
+    pub tests_passed: u32,
+    #[serde(default)]
+    pub tests_total: u32,
+    #[serde(default)]
+    pub clippy_warnings: u32,
+    #[serde(default)]
+    pub advisories_count: u32,
+    #[serde(default)]
+    pub bench_summary: String,
+    #[serde(default)]
+    pub letter_grade: String,
 }
 
 impl RepoScore {
@@ -698,6 +926,13 @@ impl RepoScore {
             submodules: Vec::new(),
             parents: Vec::new(),
             cd: None,
+            history_scores: Vec::new(),
+            tests_passed: 0,
+            tests_total: 0,
+            clippy_warnings: 0,
+            advisories_count: 0,
+            bench_summary: String::new(),
+            letter_grade: String::new(),
         }
     }
 }
@@ -1090,7 +1325,7 @@ impl FabricNode {
 }
 
 /// Declarative `MuIsolation` sandbox profile (`FLT > Sandbox Profiles`).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub struct SandboxProfileSummary {
     pub profile_name: String,
     pub backend: String,
@@ -1098,6 +1333,14 @@ pub struct SandboxProfileSummary {
     pub max_slots: u32,
     pub thread_budget: u32,
     pub hardware_target: String,
+    #[serde(default)]
+    pub allow_network: bool,
+    #[serde(default)]
+    pub allowed_egress_hosts: Vec<String>,
+    #[serde(default)]
+    pub required_memlock_kb: u64,
+    #[serde(default)]
+    pub tools: Vec<String>,
 }
 
 /// Package ecosystem in `MuRegist` (`REG > Packages`).
@@ -1915,6 +2158,20 @@ fn fallback_role_metadata(
     }
 }
 
+/// Cluster-wide CI queue KPI summary (`CI > Queue & Logs`).
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct CiQueueStats {
+    pub queue_depth: u32,
+    pub concurrency: u32,
+    pub total_jobs: u32,
+    pub running_jobs: u32,
+    pub queued_jobs: u32,
+    pub completed_jobs: u32,
+    pub failed_jobs: u32,
+    pub skipped_jobs: u32,
+    pub superseded_jobs: u32,
+}
+
 /// One pipeline stage execution record within a [`CiJobSummary`] (`CI > Queue & Logs` and `CI > Worker Nodes`).
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub struct CiJobStage {
@@ -1927,6 +2184,55 @@ pub struct CiJobStage {
     pub exit_code: i32,
     #[serde(default)]
     pub skip_reason: Option<SkipReason>,
+    #[serde(default)]
+    pub depends_on: Vec<String>,
+    #[serde(default)]
+    pub exclusive: bool,
+    #[serde(default)]
+    pub pid: Option<u32>,
+    #[serde(default)]
+    pub toolchain: Option<String>,
+    #[serde(default)]
+    pub wave: u32,
+    #[serde(default)]
+    pub error: Option<String>,
+}
+
+/// Compute Kahn topological DAG waves (`0..N`) for pipeline stages in place.
+pub fn assign_stage_waves(stages: &mut [CiJobStage]) {
+    let n = stages.len();
+    if n == 0 {
+        return;
+    }
+    let mut wave = alloc::vec![0u32; n];
+    for _ in 0..n {
+        let mut changed = false;
+        for i in 0..n {
+            let mut max_dep = 0u32;
+            let mut has_dep = false;
+            for dep in &stages[i].depends_on {
+                if let Some(j) = stages.iter().position(|s| s.id == *dep) {
+                    if j != i {
+                        has_dep = true;
+                        let candidate = wave[j].saturating_add(1);
+                        if candidate > max_dep {
+                            max_dep = candidate;
+                        }
+                    }
+                }
+            }
+            if has_dep && max_dep > wave[i] {
+                wave[i] = max_dep;
+                changed = true;
+            }
+        }
+        if !changed {
+            break;
+        }
+    }
+    for (s, w) in stages.iter_mut().zip(wave) {
+        s.wave = w;
+    }
 }
 
 /// Aggregate view model for `Area::ModelRunner` (`MR`).
@@ -1951,10 +2257,16 @@ pub struct CiJobSummary {
     pub repo: RepoId,
     pub ref_name: String,
     pub commit_sha: String,
-    /// `"active"`, `"queued"`, `"passed"`, `"failed"`.
+    /// `"active"`, `"queued"`, `"passed"`, `"failed"`, or `"skipped"`.
     pub queue_state: String,
     pub elapsed_secs: u64,
     pub wait_secs: u64,
+    #[serde(default)]
+    pub queue_position: u32,
+    #[serde(default)]
+    pub sender: String,
+    #[serde(default)]
+    pub event_type: String,
     pub quality_score: u32,
     pub coverage_bp: u32,
     pub tests_passed: u32,
@@ -1964,6 +2276,12 @@ pub struct CiJobSummary {
     /// Sanitized raw log lines fetched from `GET /api/jobs/{id}/log` (empty until loaded).
     #[serde(default)]
     pub raw_log_lines: Vec<String>,
+    /// Semantic ANSI SGR tones parallel to `raw_log_lines`.
+    #[serde(default)]
+    pub raw_log_tones: Vec<LogTone>,
+    /// Total non-empty lines observed before tail truncation.
+    #[serde(default)]
+    pub total_log_lines: u32,
 }
 
 fn default_max_active_roles_header_chars() -> u32 {
@@ -2020,6 +2338,18 @@ pub struct ViewModel {
     /// Active, queued, and recent CI job records (`CI > Queue & Logs` and `CI > Worker Nodes`).
     #[serde(default)]
     pub ci_jobs: Vec<CiJobSummary>,
+    /// Cluster-wide CI queue KPI summary (`CI > Queue & Logs`).
+    #[serde(default)]
+    pub ci_queue_stats: CiQueueStats,
+    /// True when operator paused live periodic polling and live-push updates.
+    #[serde(default)]
+    pub live_paused: bool,
+    /// Timestamp (Unix epoch ms) of the last successful data sync.
+    #[serde(default)]
+    pub last_synced_epoch_ms: u64,
+    /// Active time window for `OBS > Metrics` (`"5m"`, `"1h"`, `"24h"`).
+    #[serde(default)]
+    pub metrics_window: String,
     /// 7-subsystem live health & maintenance summary (`Dashboard` and `Platform > Maintenance`).
     #[serde(default)]
     pub subsystem_health: SubsystemHealthSummary,
@@ -2074,6 +2404,10 @@ impl Default for ViewModel {
             user_profile: None,
             active_dialog: None,
             ci_jobs: Vec::new(),
+            ci_queue_stats: CiQueueStats::default(),
+            live_paused: false,
+            last_synced_epoch_ms: 0,
+            metrics_window: "1h".into(),
             subsystem_health: SubsystemHealthSummary::default(),
             cd_runs: Vec::new(),
             model_runner: ModelRunnerView::default(),
@@ -2128,6 +2462,10 @@ pub enum Delta {
     UserProfile(Option<UserProfileDto>),
     ActiveDialog(Option<DialogModel>),
     CiJobs(Vec<CiJobSummary>),
+    CiQueueStats(CiQueueStats),
+    LivePaused(bool),
+    LastSynced(u64),
+    MetricsWindow(String),
     SubsystemHealth(SubsystemHealthSummary),
     CdRuns(Vec<CdRunDto>),
     ModelRunner(ModelRunnerView),
@@ -2178,6 +2516,10 @@ pub fn apply(vm: &mut ViewModel, delta: &Delta) {
         Delta::UserProfile(p) => vm.user_profile = p.clone(),
         Delta::ActiveDialog(d) => vm.active_dialog = d.clone(),
         Delta::CiJobs(j) => vm.ci_jobs = j.clone(),
+        Delta::CiQueueStats(s) => vm.ci_queue_stats = s.clone(),
+        Delta::LivePaused(p) => vm.live_paused = *p,
+        Delta::LastSynced(ts) => vm.last_synced_epoch_ms = *ts,
+        Delta::MetricsWindow(w) => vm.metrics_window = w.clone(),
         Delta::SubsystemHealth(h) => vm.subsystem_health = h.clone(),
         Delta::CdRuns(runs) => vm.cd_runs = runs.clone(),
         Delta::ModelRunner(mr) => vm.model_runner = mr.clone(),
@@ -2363,6 +2705,18 @@ pub fn diff(old: &ViewModel, new: &ViewModel) -> Vec<Delta> {
     }
     if old.ci_jobs != new.ci_jobs {
         out.push(Delta::CiJobs(new.ci_jobs.clone()));
+    }
+    if old.ci_queue_stats != new.ci_queue_stats {
+        out.push(Delta::CiQueueStats(new.ci_queue_stats.clone()));
+    }
+    if old.live_paused != new.live_paused {
+        out.push(Delta::LivePaused(new.live_paused));
+    }
+    if old.last_synced_epoch_ms != new.last_synced_epoch_ms {
+        out.push(Delta::LastSynced(new.last_synced_epoch_ms));
+    }
+    if old.metrics_window != new.metrics_window {
+        out.push(Delta::MetricsWindow(new.metrics_window.clone()));
     }
     if old.subsystem_health != new.subsystem_health {
         out.push(Delta::SubsystemHealth(new.subsystem_health.clone()));

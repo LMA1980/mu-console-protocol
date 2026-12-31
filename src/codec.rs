@@ -30,8 +30,12 @@ use serde::{de::DeserializeOwned, Serialize};
 /// `Branch::{pr_number, live, push_count, updated_at_ms}`, and `RepoTopology::push_history`;
 /// 14 = M12 accessibility pacing prefs, QoE scorecards, bounded speculative prefetch
 /// commands/events, Parametric CAD DFM scorecards, C2PA/AudioSeal/WAM provenance badges,
-/// and split-conformal stage-duration intervals.
-pub const PROTOCOL_VERSION: u32 = 14;
+/// and split-conformal stage-duration intervals;
+/// 15 = Hook parity: seq-preserving job IDs, Route::job_str, CiQueueFilter,
+/// LogTone/StyledLogLine, CiQueueStats, DAG wave metadata on CiJobStage,
+/// RepoScore history/metrics, SandboxProfileSummary grants, CancelJob/SetLivePaused/
+/// RefreshActive/SetMetricsWindow commands.
+pub const PROTOCOL_VERSION: u32 = 15;
 
 /// Codec failure.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -136,6 +140,7 @@ mod tests {
                 submodule: None,
                 branch: Some("feat/phase1-foundation".to_string()),
                 job: Some(1234),
+                job_str: None,
                 trace_id: Some("tr-ci-1234".to_string()),
                 filter: Some("ERRORS".to_string()),
             }),
